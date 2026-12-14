@@ -67,10 +67,10 @@ export function Layout() {
     '/inventory/transfer': 0,
   };
   const [quick, setQuick] = useState(false);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  useEffect(() => { setOpen(false); setQuick(false); window.scrollTo(0, 0); }, [loc.pathname]);
+  const [openGroup, setOpenGroup] = useState<string | null | undefined>(undefined); // undefined = follow current page; one group open at a time
+  useEffect(() => { setOpen(false); setQuick(false); setOpenGroup(undefined); window.scrollTo(0, 0); }, [loc.pathname]);
   useEffect(() => { document.title = `${titleFor(loc.pathname)} · ${s.company.name}`; }, [loc.pathname, s.company.name]);
-  const isOpen = (n: NavItem) => expanded[n.label] ?? !!n.children?.some((c) => c.path === loc.pathname);
+  const isOpen = (n: NavItem) => openGroup === undefined ? !!n.children?.some((c) => c.path === loc.pathname) : openGroup === n.label;
   return (
     <div className={`app ${resizing ? 'is-resizing' : ''}`}>
       <aside className={`sidebar ${open ? 'open' : ''}`}>
@@ -90,7 +90,7 @@ export function Layout() {
             const o = isOpen(n);
             return (
               <div key={n.label} className="nav-group">
-                <button className={`sb-head ${groupActive ? 'group-active' : ''}`} onClick={() => setExpanded({ ...expanded, [n.label]: !o })}>
+                <button className={`sb-head ${groupActive ? 'group-active' : ''}`} onClick={() => setOpenGroup(o ? null : n.label)}>
                   <span className="sb-tile"><Icon name={n.icon} size={17} /></span><span className="sb-label">{n.label}</span>
                   <Icon name={o ? 'down' : 'chevron'} size={16} className="sb-caret" />
                 </button>
