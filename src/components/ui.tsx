@@ -118,8 +118,21 @@ export const Tabs = ({ tabs, value, onChange }: { tabs: { id: string; label: str
     ))}
   </div>
 );
+const summaryIcon = (label: string, tone?: string) => {
+  const l = label.toLowerCase();
+  if (/paid|received|collected|cleared/.test(l)) return 'check';
+  if (/pending|due|overdue|outstanding|to receive|to pay|balance|unpaid/.test(l)) return tone === 'red' ? 'alert' : 'clock';
+  if (/amount|charge|value|total|cost|rate|price|₹|brokerage|expense|payable|receivable/.test(l)) return 'rupee';
+  if (/kg|stock|qty|quantity|weight|bags|output|input|waste|yield/.test(l)) return 'box';
+  if (/batch|process|production/.test(l)) return 'factory';
+  return 'file';
+};
 export const SummaryRow = ({ items }: { items: { label: string; value: ReactNode; tone?: string }[] }) => (
-  <div className="summary-row">{items.map((i) => <div key={i.label} className={`summary-item ${i.tone || ''}`}><span>{i.label}</span><b>{i.value}</b></div>)}</div>
+  <div className="summary-row">{items.map((i) => (
+    <div key={i.label} className={`summary-item ${i.tone || 'green'}`}>
+      <span className="si-ic"><Icon name={summaryIcon(i.label, i.tone)} size={18} /></span>
+      <div className="si-txt"><span className="si-l">{i.label}</span><b className="si-v">{i.value}</b></div>
+    </div>))}</div>
 );
 
 // ---------- form controls ----------

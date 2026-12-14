@@ -488,3 +488,21 @@ body{font-size:13.5px}
 .sb-head .sb-caret{display:block;flex:none;margin-left:auto;margin-right:4px;color:#6b7a70;opacity:1;width:16px;height:16px}
 .sb-head.group-active .sb-caret{color:#2f8a1a}
 .sb-head.group-active{background:#eef5ec;border-color:#bfe0b4}
+
+/* ===== Summary & stat cards (all pages): tinted, icon badge, no side border ===== */
+.summary-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:18px}
+.summary-item{--c:#2f9e1f;--bg:#e6f5e1;display:flex;align-items:center;gap:12px;min-width:0;padding:12px 16px;border:1px solid #edf1ed;border-left:1px solid #edf1ed;border-radius:14px;background:linear-gradient(115deg,#fff 0%,#fff 40%,var(--bg) 140%);box-shadow:0 2px 10px rgba(30,70,40,.06);position:relative;overflow:hidden}
+.summary-item::after{content:'';position:absolute;right:-18px;bottom:-26px;width:80px;height:80px;border-radius:50%;background:var(--c);opacity:.07}
+.summary-item .si-ic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--bg);color:var(--c);box-shadow:inset 0 0 0 1px rgba(0,0,0,.03)}
+.summary-item .si-txt{display:flex;flex-direction:column;min-width:0}
+.summary-item span.si-l{font-size:12.5px;color:#5b6b61;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.summary-item b.si-v{font-size:19px;font-weight:800;color:#0f2a17;letter-spacing:-.3px;white-space:nowrap;line-height:1.25}
+.summary-item.orange{--c:#f07a1a;--bg:#ffeedd;border-left-color:#edf1ed}
+.summary-item.red{--c:#e04b3a;--bg:#ffe4df;border-left-color:#edf1ed}
+.summary-item.blue{--c:#2b7fe0;--bg:#e0eeff;border-left-color:#edf1ed}
+
+.stat{border-radius:14px;border:1px solid #edf1ed;box-shadow:0 2px 10px rgba(30,70,40,.06);position:relative;overflow:hidden;background:#fff}
+.stat-icon{width:44px;height:44px;border-radius:50%}
+.stat-green{background:linear-gradient(115deg,#fff 40%,#e6f5e1 150%)}.stat-orange{background:linear-gradient(115deg,#fff 40%,#ffeedd 150%)}
+.stat-blue{background:linear-gradient(115deg,#fff 40%,#e0eeff 150%)}.stat-red{background:linear-gradient(115deg,#fff 40%,#ffe4df 150%)}
+.stat-value{font-size:21px;font-weight:800;color:#0f2a17}
