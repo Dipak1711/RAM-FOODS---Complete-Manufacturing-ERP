@@ -3,7 +3,6 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Icon, Logo } from './Icon';
 import { useDB, useSettings } from '../core/store';
 import { buildLedger } from '../core/ledger';
-import { fmtDate, todayStr } from '../core/format';
 
 export interface NavItem { label: string; icon: string; path?: string; children?: { label: string; path: string }[] }
 export const NAV: NavItem[] = [
@@ -19,6 +18,12 @@ export const NAV: NavItem[] = [
   { label: 'Reports', icon: 'chart', path: '/reports' },
   { label: 'Masters & Settings', icon: 'settings', path: '/masters' },
 ];
+const CHILD_ICON: Record<string, string> = {
+  '/purchase/onion': 'cart', '/purchase/outside': 'truck', '/purchase/invoices': 'receipt', '/production/batches': 'factory', '/production/reports': 'chart',
+  '/inventory/stock': 'box', '/inventory/godowns': 'yard', '/inventory/movements': 'swap', '/inventory/transfer': 'truck', '/brokers/list': 'users', '/brokers/orders': 'file', '/brokers/ledger': 'database',
+  '/sales/orders': 'file', '/sales/invoices': 'receipt', '/sales/returns': 'undo', '/jobwork/given': 'wrench', '/jobwork/received': 'download',
+  '/accounts/receivables': 'wallet', '/accounts/payables': 'rupee', '/accounts/payments': 'swap', '/accounts/expenses': 'receipt',
+};
 const QUICK = [
   { label: 'New Onion Purchase', to: '/purchase/onion?new=1' }, { label: 'New Outside Purchase', to: '/purchase/outside?new=1' }, { label: 'New Yard Entry', to: '/yard?new=1' },
   { label: 'New Processing Batch', to: '/production/batches?new=1' }, { label: 'New Sales Invoice', to: '/sales/invoices?new=1' }, { label: 'Record Payment', to: '/accounts/payments?new=1' }, { label: 'Add Expense', to: '/accounts/expenses?new=1' },
@@ -37,25 +42,39 @@ export function Layout() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   useEffect(() => { setOpen(false); setQuick(false); window.scrollTo(0, 0); }, [loc.pathname]);
   useEffect(() => { document.title = `${titleFor(loc.pathname)} · ${s.company.name}`; }, [loc.pathname, s.company.name]);
-  const DEFAULT_OPEN = ['Purchase Management', 'Production & Processing', 'Inventory Management', 'Broker Management', 'Sales Management'];
-  const isOpen = (n: NavItem) => expanded[n.label] ?? (DEFAULT_OPEN.includes(n.label) || !!n.children?.some((c) => c.path === loc.pathname));
+  const isOpen = (n: NavItem) => expanded[n.label] ?? !!n.children?.some((c) => c.path === loc.pathname);
   return (
     <div className="app">
       <aside className={`sidebar ${open ? 'open' : ''}`}>
-        <div className="brand-row"><Logo /><div><div className="brand-name">{s.company.name}</div><div className="brand-tag">Growing Together</div></div></div>
+        <div className="brand-row"><Logo size={40} /><div><div className="brand-name">{s.company.name}</div><div className="brand-tag">ERP SUITE</div></div></div>
         <nav>
-          {NAV.map((n) => n.children ? (
-            <div key={n.label} className="nav-group">
-              <button className={`nav-item ${n.children.some((c) => c.path === loc.pathname) ? 'active-parent' : ''}`} onClick={() => setExpanded({ ...expanded, [n.label]: !isOpen(n) })}>
-                <Icon name={n.icon} /><span>{n.label}</span><Icon name="down" size={14} className={`caret ${isOpen(n) ? 'rot' : ''}`} />
-              </button>
-              {isOpen(n) && <div className="nav-sub">{n.children.map((c) => <NavLink key={c.path} to={c.path} className={({ isActive }) => `nav-sub-item ${isActive ? 'active' : ''}`}>{c.label}</NavLink>)}</div>}
-            </div>
-          ) : (
-            <NavLink key={n.label} to={n.path!} end className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}><Icon name={n.icon} /><span>{n.label}</span></NavLink>
-          ))}
+          {NAV.map((n, gi) => {
+            const kids = n.children;
+            const groupActive = kids ? kids.some((c) => c.path === loc.pathname) : n.path === loc.pathname;
+            if (!kids) {
+              const dash = n.path === '/';
+              return (
+                <NavLink key={n.label} to={n.path!} end className={({ isActive }) => `sb-head ${dash ? 'sb-pill' : ''} ${isActive ? 'active' : ''}`}>
+                  <span className="sb-tile"><Icon name={n.icon} size={17} /></span><span className="sb-label">{n.label}</span>
+                </NavLink>
+              );
+            }
+            const o = isOpen(n);
+            return (
+              <div key={n.label} className="nav-group">
+                <button className={`sb-head ${groupActive ? 'group-active' : ''}`} onClick={() => setExpanded({ ...expanded, [n.label]: !o })}>
+                  <span className="sb-tile"><Icon name={n.icon} size={17} /></span><span className="sb-label">{n.label}</span>
+                  <Icon name={o ? 'down' : 'chevron'} size={15} className="sb-caret" />
+                </button>
+                {o && <div className="sb-sub">{kids.map((c, i) => (
+                  <NavLink key={c.path} to={c.path} className={({ isActive }) => `sb-item t${(gi + i) % 6} ${isActive ? 'active' : ''}`}>
+                    <span className="sb-ico"><Icon name={CHILD_ICON[c.path] || 'file'} size={16} /></span><span className="sb-label">{c.label}</span>
+                  </NavLink>
+                ))}</div>}
+              </div>
+            );
+          })}
         </nav>
-        <div className="side-foot">{s.company.name} · {fmtDate(todayStr())}</div>
       </aside>
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
       <div className="main">
