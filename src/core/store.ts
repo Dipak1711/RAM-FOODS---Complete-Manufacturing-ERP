@@ -24,6 +24,9 @@ function writeRaw(key: string, value: string): boolean {
   try { localStorage.setItem(PREFIX + key, value); return true; }
   catch { storageIssues.push('Browser storage is full or unavailable. Please export a backup and free some space.'); notifyError(); return false; }
 }
+/** Small UI preferences (e.g. sidebar width). Not part of business data or backups. */
+export function getUiPref(name: string): string | null { return readRaw('ui_' + name); }
+export function setUiPref(name: string, value: string): void { try { localStorage.setItem(PREFIX + 'ui_' + name, value); } catch { /* ignore */ } }
 function readJSON<T>(key: string, fallback: T, valid: (v: unknown) => boolean): T {
   const raw = readRaw(key);
   if (raw == null) return fallback;

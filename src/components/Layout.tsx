@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Icon, Logo } from './Icon';
-import { useDB, useSettings } from '../core/store';
+import { getUiPref, setUiPref, useDB, useSettings } from '../core/store';
 import { buildLedger } from '../core/ledger';
 
+const SIDE_MIN = 200, SIDE_MAX = 420, SIDE_DEFAULT = 260;
 export interface NavItem { label: string; icon: string; path?: string; children?: { label: string; path: string }[] }
 export const NAV: NavItem[] = [
   { label: 'Dashboard', icon: 'home', path: '/' },
@@ -37,14 +38,41 @@ export function Layout() {
   const loc = useLocation(); const nav = useNavigate(); const s = useSettings();
   const db = useDB();
   const pendingCount = db.yardEntries.filter((y) => y.qtyReceivedKg === undefined).length + db.cheques.filter((c) => c.status === 'Issued' || c.status === 'Pending').length + buildLedger(db).filter((d) => d.outstanding > 0.005).length;
+  const trail: { label: string; to?: string }[] = [];
+  for (const n of NAV) {
+    if (n.path && n.path === loc.pathname && n.path !== '/') trail.push({ label: n.label });
+    const c = n.children?.find((k) => k.path === loc.pathname);
+    if (c) trail.push({ label: n.label, to: n.children![0].path }, { label: c.label, to: c.path });
+  }
   const [open, setOpen] = useState(false);
+  const [sideW, setSideW] = useState(() => { const v = Number(getUiPref('sidebar_w')); return v >= SIDE_MIN && v <= SIDE_MAX ? v : SIDE_DEFAULT; });
+  const [resizing, setResizing] = useState(false);
+  useEffect(() => { document.documentElement.style.setProperty('--side', `${sideW}px`); }, [sideW]);
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault(); setResizing(true);
+    const move = (ev: PointerEvent) => setSideW(Math.max(SIDE_MIN, Math.min(SIDE_MAX, Math.round(ev.clientX))));
+    const up = (ev: PointerEvent) => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); setResizing(false); setUiPref('sidebar_w', String(Math.max(SIDE_MIN, Math.min(SIDE_MAX, Math.round(ev.clientX))))); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
+  const resetSide = () => { setSideW(SIDE_DEFAULT); setUiPref('sidebar_w', String(SIDE_DEFAULT)); };
+  const led = buildLedger(db).filter((d) => d.outstanding > 0.005);
+  const badges: Record<string, number> = {
+    '/purchase/invoices': led.filter((d) => d.refType === 'purchase').length,
+    '/sales/invoices': led.filter((d) => d.refType === 'sale').length,
+    '/brokers/ledger': led.filter((d) => d.refType === 'brokerage').length,
+    '/accounts/receivables': led.filter((d) => d.direction === 'receivable').length,
+    '/accounts/payables': led.filter((d) => d.direction === 'payable').length,
+    '/jobwork/given': led.filter((d) => d.refType === 'jobGiven').length,
+    '/jobwork/received': led.filter((d) => d.refType === 'jobReceived').length,
+    '/inventory/transfer': 0,
+  };
   const [quick, setQuick] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   useEffect(() => { setOpen(false); setQuick(false); window.scrollTo(0, 0); }, [loc.pathname]);
   useEffect(() => { document.title = `${titleFor(loc.pathname)} · ${s.company.name}`; }, [loc.pathname, s.company.name]);
   const isOpen = (n: NavItem) => expanded[n.label] ?? !!n.children?.some((c) => c.path === loc.pathname);
   return (
-    <div className="app">
+    <div className={`app ${resizing ? 'is-resizing' : ''}`}>
       <aside className={`sidebar ${open ? 'open' : ''}`}>
         <div className="brand-row"><Logo size={40} /><div><div className="brand-name">{s.company.name}</div><div className="brand-tag">ERP SUITE</div></div></div>
         <nav>
@@ -64,17 +92,18 @@ export function Layout() {
               <div key={n.label} className="nav-group">
                 <button className={`sb-head ${groupActive ? 'group-active' : ''}`} onClick={() => setExpanded({ ...expanded, [n.label]: !o })}>
                   <span className="sb-tile"><Icon name={n.icon} size={17} /></span><span className="sb-label">{n.label}</span>
-                  <Icon name={o ? 'down' : 'chevron'} size={15} className="sb-caret" />
+                  <Icon name={o ? 'down' : 'chevron'} size={16} className="sb-caret" />
                 </button>
                 {o && <div className="sb-sub">{kids.map((c, i) => (
                   <NavLink key={c.path} to={c.path} className={({ isActive }) => `sb-item t${(gi + i) % 6} ${isActive ? 'active' : ''}`}>
-                    <span className="sb-ico"><Icon name={CHILD_ICON[c.path] || 'file'} size={16} /></span><span className="sb-label">{c.label}</span>
+                    <span className="sb-ico"><Icon name={CHILD_ICON[c.path] || 'file'} size={17} /></span><span className="sb-label">{c.label}</span>{badges[c.path] > 0 && <span className="sb-badge">{badges[c.path]}</span>}
                   </NavLink>
                 ))}</div>}
               </div>
             );
           })}
         </nav>
+        <div className={`sb-resizer ${resizing ? 'on' : ''}`} onPointerDown={startResize} onDoubleClick={resetSide} title="Drag to resize • double-click to reset" role="separator" aria-orientation="vertical" />
       </aside>
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
       <div className="main">
@@ -89,7 +118,10 @@ export function Layout() {
           <button className="icon-btn bell" aria-label="Notifications" onClick={() => nav('/accounts/payables')}><Icon name="bell" size={22} />{pendingCount > 0 && <i>{pendingCount > 99 ? '99+' : pendingCount}</i>}</button>
           <div className="user-chip"><img className="avatar" src="/img/avatar.jpg" alt="" /><span className="uc-meta"><b>Admin User</b><span>Administrator</span></span><Icon name="down" size={16} /></div>
         </header>
-        <main className="content"><Outlet /></main>
+        <main className="content">
+          {trail.length > 0 && <nav className="crumbs" aria-label="Breadcrumb"><NavLink to="/" className="crumb-home"><Icon name="home" size={14} /></NavLink>{trail.map((t, i) => <span key={i} className="crumb-part"><Icon name="chevron" size={13} />{t.to && i < trail.length - 1 ? <NavLink to={t.to}>{t.label}</NavLink> : <b>{t.label}</b>}</span>)}</nav>}
+          <Outlet />
+        </main>
       </div>
     </div>
   );
