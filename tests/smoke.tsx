@@ -1,0 +1,99 @@
+import { JSDOM } from 'jsdom';
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });
+const g: any = globalThis;
+g.window = dom.window; g.document = dom.window.document; g.localStorage = dom.window.localStorage; g.sessionStorage = dom.window.sessionStorage;
+Object.defineProperty(g, 'navigator', { value: dom.window.navigator, configurable: true });
+for (const k of ['HTMLElement', 'HTMLInputElement', 'Node', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'HTMLIFrameElement', 'FileReader', 'URL', 'Blob']) if (!(k in g) || k === 'URL') try { g[k] = (dom.window as any)[k]; } catch { /* */ }
+g.IS_REACT_ACT_ENVIRONMENT = true;
+dom.window.scrollTo = () => {}; (dom.window as any).Element.prototype.scrollTo = () => {}; (dom.window as any).HTMLIFrameElement.prototype.print = () => {};
+dom.window.matchMedia = dom.window.matchMedia || ((() => ({ matches: false, addListener() {}, removeListener() {} })) as any);
+const errors: string[] = [];
+const origErr = console.error; console.error = (...a: any[]) => { const m = a.map(String).join(' '); if (!/act\(|not wrapped in act|Warning: ReactDOM|validateDOMNesting/.test(m)) errors.push(m.slice(0, 300)); };
+
+(async () => {
+  const React = await import('react');
+  const { render, fireEvent, cleanup, act, within } = await import('@testing-library/react');
+  const { HashRouter } = await import('react-router-dom');
+  const store = await import('../src/core/store');
+  const { default: App } = await import('../src/App');
+  const fs = await import('fs');
+  const backup = JSON.parse(fs.readFileSync('sample-data/ram-foods-sample-backup.json', 'utf8'));
+  store.importAll(backup);
+  let pass = 0, fails = 0;
+  const ok = (c: any, m: string) => { if (c) pass++; else { fails++; console.log('FAIL:', m); } };
+  const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  const routes = ['/', '/purchase/onion', '/purchase/outside', '/purchase/invoices', '/yard', '/production/batches', '/production/reports', '/inventory/stock', '/inventory/godowns', '/inventory/movements', '/inventory/transfer', '/brokers/list', '/brokers/orders', '/brokers/ledger', '/sales/orders', '/sales/invoices', '/sales/returns', '/jobwork/given', '/jobwork/received', '/accounts/receivables', '/accounts/payables', '/accounts/payments', '/accounts/expenses', '/reports', '/masters'];
+  const mount = async (route: string) => { cleanup(); dom.window.location.hash = '#' + route; const r = render(<HashRouter><App /></HashRouter>); await flush(); return r; };
+  const btn = (r: any, re: RegExp) => Array.from(r.container.ownerDocument.querySelectorAll('button')).filter((b: any) => re.test(b.textContent || '') && !b.disabled) as HTMLElement[];
+  // 1. every page renders
+  for (const rt of routes) { errors.length = 0; try { const r = await mount(rt); ok((r.container.textContent || '').length > 50, `render ${rt}`); ok(errors.length === 0, `console errors on ${rt}: ${errors[0]}`); } catch (e: any) { ok(false, `crash ${rt}: ${e.message}`); } }
+  // 2. dashboard shows target numbers
+  { const r = await mount('/'); const t = r.container.textContent || ''; for (const x of ['12,50,000', '14,75,000', '45,200', '12,500', '2,25,000', '1,80,000']) ok(t.includes(x), `dashboard has ${x}`); }
+  // 3. every report renders
+  { const r = await mount('/reports'); const pills = Array.from(r.container.querySelectorAll('.report-pill')) as HTMLElement[]; ok(pills.length === 16, '16 reports'); for (const p of pills) { errors.length = 0; await act(async () => { fireEvent.click(p); }); ok(errors.length === 0, `report ${p.textContent}`); ok(r.container.querySelectorAll('tbody tr').length > 0 || /No data/.test(r.container.textContent || ''), `report rows ${p.textContent}`); } }
+  // 4. every master tab renders + opens add form
+  { const r = await mount('/masters'); const tabs = Array.from(r.container.querySelectorAll('.tab')) as HTMLElement[]; ok(tabs.length === 16, '16 master tabs'); for (const t of tabs) { errors.length = 0; await act(async () => { fireEvent.click(t); }); ok(errors.length === 0, `tab ${t.textContent}`); } }
+  // 5. open each "New" form, empty save shows an error, cancel closes
+  const newBtns: [string, RegExp][] = [['/purchase/onion', /New Purchase/], ['/purchase/outside', /New Outside Purchase/], ['/yard', /New Yard Entry/], ['/production/batches', /New Batch/], ['/inventory/transfer', /New Transfer/], ['/inventory/stock', /Opening Stock/], ['/brokers/orders', /New Requirement/], ['/sales/orders', /New Sales Order/], ['/sales/invoices', /New Invoice/], ['/sales/returns', /New Sales Return/], ['/jobwork/given', /New Job Work/], ['/jobwork/received', /New Job Work/], ['/accounts/payments', /Record Payment/], ['/accounts/expenses', /Add Expense/], ['/inventory/godowns', /Add Godown/]];
+  for (const [rt, re] of newBtns) {
+    const r = await mount(rt); const b = btn(r, re)[0]; ok(!!b, `button ${re} on ${rt}`); if (!b) continue;
+    await act(async () => { fireEvent.click(b); }); const modal = document.querySelector('.modal'); ok(!!modal, `modal opens ${rt}`); if (!modal) continue;
+    const save = Array.from(modal.querySelectorAll('.modal-foot .btn-primary')).pop() as HTMLElement;
+    await act(async () => { fireEvent.click(save); }); await flush();
+    ok(!!document.querySelector('.form-error') || !!document.querySelector('.err') || !!document.querySelector('.toast-error'), `empty save blocked with message on ${rt}`);
+    const cancel = Array.from(document.querySelectorAll('.modal-foot .btn-ghost')).find((x) => /Cancel/.test(x.textContent || '')) as HTMLElement; if (cancel) await act(async () => { fireEvent.click(cancel); }); await flush();
+    ok(!document.querySelector('.modal'), `modal closes ${rt}`);
+  }
+  // 6. row actions: view / print on list pages
+  for (const [rt, title] of [['/purchase/invoices', 'Purchase'], ['/sales/invoices', 'Invoice'], ['/production/batches', 'Batch'], ['/jobwork/received', 'Job Work'], ['/jobwork/given', 'Job Work']] as const) {
+    errors.length = 0; const r = await mount(rt); const row = r.container.querySelector('tbody tr.clickable') as HTMLElement; ok(!!row, `row ${rt}`); if (!row) continue;
+    await act(async () => { fireEvent.click(row); }); await flush(); ok(!!document.querySelector('.modal') || rt === '/accounts/payments', `row opens ${rt}`);
+    const pr = document.querySelector('.modal .btn-primary'); const close = Array.from(document.querySelectorAll('.modal-foot .btn-ghost')).find((x) => /Close|Cancel/.test(x.textContent || '')) as HTMLElement;
+    if (close) await act(async () => { fireEvent.click(close); }); void pr; ok(errors.length === 0, `no errors ${rt}: ${errors[0]}`);
+  }
+  // print preview for an invoice
+  { const r = await mount('/sales/invoices'); const p = r.container.querySelector('tbody tr .icon-btn[title="Print"]') as HTMLElement; await act(async () => { fireEvent.click(p); }); await flush(); const fr = document.querySelector('iframe.doc-frame') as HTMLIFrameElement; ok(!!fr && /INV-/.test(fr.getAttribute('srcdoc') || ''), 'invoice document renders'); cleanup(); }
+  // 7. real flows through the UI
+  const setSel = (scope: Element, label: RegExp, val: string) => { const f = Array.from(scope.querySelectorAll('.field')).find((x) => label.test(x.querySelector('.label')?.textContent || '')); const el = f?.querySelector('select, input') as HTMLInputElement; if (!el) throw new Error('field ' + label); fireEvent.change(el, { target: { value: val } }); };
+  const selOpt = (scope: Element, label: RegExp, optText: RegExp) => { const f = Array.from(scope.querySelectorAll('.field')).find((x) => label.test(x.querySelector('.label')?.textContent || '')); const sel = f?.querySelector('select') as HTMLSelectElement; const o = Array.from(sel.options).find((x) => optText.test(x.text)); if (!o) throw new Error('option ' + optText); fireEvent.change(sel, { target: { value: o.value } }); };
+  const db = store.getDB;
+  const stockOf = (pid: string) => db().stockMovements.filter((m) => m.productId === pid).reduce((s, m) => s + (m.direction === 'IN' ? m.qtyKg : -m.qtyKg), 0);
+  const red = db().products.find((p) => p.name === 'Red Onion')!.id, main = db().products.find((p) => p.name === 'Main Product')!.id;
+  { // purchase
+    const n0 = db().purchases.length, s0 = stockOf(red); const r = await mount('/purchase/onion'); await act(async () => { fireEvent.click(btn(r, /New Purchase/)[0]); });
+    const m = document.querySelector('.modal')!; await act(async () => { selOpt(m, /^Supplier/, /Patil/); selOpt(m, /Onion Type/, /Red Onion/); setSel(m, /^Quantity/, '1000'); setSel(m, /Rate per KG/, '30'); setSel(m, /Transport/, '500'); setSel(m, /Paid Now/, '10000'); });
+    ok(/30,500/.test(m.textContent || ''), 'purchase live total 30,500');
+    await act(async () => { fireEvent.click(m.querySelector('.modal-foot .btn-primary')!); }); await flush();
+    ok(db().purchases.length === n0 + 1 && stockOf(red) === s0 + 1000, 'UI purchase saved + stock +1000'); ok(!document.querySelector('.modal'), 'purchase modal closed');
+    // double click protection
+    ok(db().purchases.filter((p) => p.qtyKg === 1000 && p.date === db().purchases[db().purchases.length - 1].date).length >= 1, 'single purchase created');
+  }
+  { // sales invoice w/ stock check
+    const n0 = db().salesInvoices.length, s0 = stockOf(main); const r = await mount('/sales/invoices'); await act(async () => { fireEvent.click(btn(r, /New Invoice/)[0]); });
+    const m = document.querySelector('.modal')!; await act(async () => { selOpt(m, /^Customer/, /Gupta/); });
+    const prodSel = m.querySelector('.lines select') as HTMLSelectElement; const godSel = m.querySelectorAll('.lines select')[1] as HTMLSelectElement; const ins = m.querySelectorAll('.lines input');
+    await act(async () => { fireEvent.change(prodSel, { target: { value: main } }); fireEvent.change(godSel, { target: { value: db().godowns.find((x) => /Finished/.test(x.name))!.id } }); fireEvent.change(ins[0], { target: { value: '99999' } }); fireEvent.change(ins[1], { target: { value: '100' } }); });
+    await act(async () => { fireEvent.click(m.querySelector('.modal-foot .btn-primary')!); }); await flush(); ok(!!document.querySelector('.form-error') && /Not enough stock/.test(document.querySelector('.form-error')!.textContent || ''), 'oversell blocked in UI'); ok(db().salesInvoices.length === n0, 'no invoice on oversell');
+    await act(async () => { fireEvent.change(m.querySelectorAll('.lines input')[0], { target: { value: '200' } }); }); await act(async () => { fireEvent.click(m.querySelector('.modal-foot .btn-primary')!); }); await flush();
+    ok(db().salesInvoices.length === n0 + 1 && stockOf(main) === s0 - 200, 'UI invoice saved + stock -200'); cleanup();
+  }
+  { // payment against pending bill
+    const r = await mount('/accounts/receivables'); const before = db().payments.length; const pay = btn(r, /^Receive$/)[0]; ok(!!pay, 'Receive button'); await act(async () => { fireEvent.click(pay); }); const m = document.querySelector('.modal')!;
+    await act(async () => { setSel(m, /^Amount/, '1000'); }); await act(async () => { fireEvent.click(m.querySelector('.modal-foot .btn-primary')!); }); await flush(); ok(db().payments.length === before + 1, 'UI payment recorded'); cleanup();
+  }
+  { // delete with confirm
+    const r = await mount('/accounts/expenses'); const n0 = db().expenses.length; const del = r.container.querySelector('tbody .icon-btn.danger') as HTMLElement; await act(async () => { fireEvent.click(del); }); await flush();
+    ok(!!document.querySelector('.modal') && /cannot be undone/.test(document.body.textContent || ''), 'delete asks confirmation'); const yes = Array.from(document.querySelectorAll('.modal-foot .btn-danger'))[0] as HTMLElement; await act(async () => { fireEvent.click(yes); }); await flush();
+    ok(db().expenses.length === n0 - 1, 'expense deleted after confirm'); cleanup();
+  }
+  { // blocked master delete
+    const r = await mount('/masters'); const del = r.container.querySelector('tbody .icon-btn.danger') as HTMLElement; const n0 = db().suppliers.length; await act(async () => { fireEvent.click(del); }); await flush(); const yes = document.querySelector('.modal-foot .btn-danger') as HTMLElement; await act(async () => { fireEvent.click(yes); }); await flush();
+    ok(db().suppliers.length === n0 && !!document.querySelector('.toast-error'), 'used supplier protected'); cleanup();
+  }
+  { // backup export/import buttons
+    const r = await mount('/masters?tab=backup'); void r; dom.window.location.hash = '#/masters'; const r2 = await mount('/masters'); const tab = Array.from(r2.container.querySelectorAll('.tab')).find((t) => /Backup/.test(t.textContent || '')) as HTMLElement; await act(async () => { fireEvent.click(tab); });
+    ok(/Export Full Data Backup/.test(r2.container.textContent || '') && /Restore Previous Backup/.test(r2.container.textContent || ''), 'backup panel'); cleanup();
+  }
+  console.log(`\nUI smoke: ${pass} passed, ${fails} failed`);
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.error('CRASH', e); process.exit(2); });

@@ -1,0 +1,279 @@
+import { useSyncExternalStore } from 'react';
+import type { CollectionName, DB, Schema, Settings } from './types';
+import { defaultSettings, seedMasters } from './seed';
+import { findNegative } from './inventory';
+import { nowIso, uid } from './format';
+
+const PREFIX = 'ramfoods:v1:';
+export const COLLECTIONS: CollectionName[] = [
+  'suppliers', 'customers', 'jobWorkCompanies', 'brokers', 'categories', 'products', 'godowns', 'departments', 'divisions',
+  'units', 'paymentModes', 'expenseCategories', 'purchases', 'yardEntries', 'cheques', 'batches', 'stockMovements',
+  'stockTransfers', 'brokerOrders', 'brokerage', 'salesOrders', 'salesInvoices', 'salesReturns', 'jobWorkGiven',
+  'jobWorkReceived', 'payments', 'expenses',
+];
+
+export class AppError extends Error {}
+export const fail = (msg: string): never => { throw new AppError(msg); };
+
+// ---------- low level storage (the ONLY place that touches localStorage) ----------
+export const storageIssues: string[] = [];
+function readRaw(key: string): string | null {
+  try { return localStorage.getItem(PREFIX + key); } catch { return null; }
+}
+function writeRaw(key: string, value: string): boolean {
+  try { localStorage.setItem(PREFIX + key, value); return true; }
+  catch { storageIssues.push('Browser storage is full or unavailable. Please export a backup and free some space.'); notifyError(); return false; }
+}
+function readJSON<T>(key: string, fallback: T, valid: (v: unknown) => boolean): T {
+  const raw = readRaw(key);
+  if (raw == null) return fallback;
+  try {
+    const v = JSON.parse(raw);
+    if (valid(v)) return v as T;
+    throw new Error('invalid');
+  } catch {
+    writeRaw(`${key}:corrupt:${Date.now()}`, raw);
+    storageIssues.push(`Some saved data (${key}) could not be read and was safely set aside.`);
+    return fallback;
+  }
+}
+const errListeners = new Set<() => void>();
+function notifyError() { errListeners.forEach((l) => l()); }
+export const onStorageError = (l: () => void) => { errListeners.add(l); return () => errListeners.delete(l); };
+
+// ---------- state ----------
+let db: DB;
+let settings: Settings;
+let version = 0;
+const listeners = new Set<() => void>();
+let txDepth = 0;
+const dirty = new Set<string>();
+
+function emptyDB(): DB {
+  const d = {} as Record<string, unknown[]>;
+  COLLECTIONS.forEach((c) => (d[c] = []));
+  return d as unknown as DB;
+}
+function mergeSettings(s: Partial<Settings> | null): Settings {
+  const d = defaultSettings();
+  if (!s) return d;
+  return {
+    ...d, ...s,
+    company: { ...d.company, ...(s.company || {}) },
+    gst: { ...d.gst, ...(s.gst || {}) },
+    invoice: { ...d.invoice, ...(s.invoice || {}), prefixes: { ...d.invoice.prefixes, ...(s.invoice?.prefixes || {}) } },
+    counters: { ...(s.counters || {}) },
+  };
+}
+
+function load() {
+  db = emptyDB();
+  for (const c of COLLECTIONS) (db as any)[c] = readJSON<unknown[]>(c, [], Array.isArray);
+  settings = mergeSettings(readJSON<Partial<Settings> | null>('settings', null, (v) => typeof v === 'object' && v !== null));
+  if (!readRaw('__seeded')) {
+    const seeds = seedMasters();
+    for (const c of COLLECTIONS) if (!(db as any)[c].length && (seeds as any)[c]) (db as any)[c] = (seeds as any)[c];
+    COLLECTIONS.forEach((c) => writeRaw(c, JSON.stringify((db as any)[c])));
+    writeRaw('settings', JSON.stringify(settings));
+    writeRaw('__seeded', '1');
+  }
+  db = { ...db };
+}
+
+function persist() {
+  dirty.forEach((c) => {
+    if (c === 'settings') writeRaw('settings', JSON.stringify(settings));
+    else writeRaw(c, JSON.stringify((db as any)[c]));
+  });
+  dirty.clear();
+}
+function emit() { version++; db = { ...db }; listeners.forEach((l) => l()); }
+function touch(name: string) { dirty.add(name); if (txDepth === 0) { persist(); emit(); } }
+
+export const subscribe = (l: () => void) => { listeners.add(l); return () => listeners.delete(l); };
+export const getDB = () => db;
+export const getSettings = () => settings;
+export const useDB = (): DB => useSyncExternalStore(subscribe, getDB);
+export const useSettings = (): Settings => { useSyncExternalStore(subscribe, getDB); return settings; };
+
+// ---------- transaction with stock protection ----------
+export function transaction<T>(fn: () => T): T {
+  if (txDepth > 0) return fn();
+  const snapDB = db; const snapSettings = settings;
+  db = { ...db };
+  txDepth++; dirty.clear();
+  try {
+    const r = fn();
+    const neg = findNegative(snapDB, db);
+    if (neg) {
+      const p = db.products.find((x) => x.id === neg.productId)?.name || 'product';
+      const g = db.godowns.find((x) => x.id === neg.godownId)?.name || 'godown';
+      throw new AppError(`Not enough stock of "${p}" in "${g}". You are short by ${neg.short.toLocaleString('en-IN')} KG.`);
+    }
+    txDepth--; persist(); emit();
+    return r;
+  } catch (e) {
+    if (txDepth > 0) txDepth--;
+    db = snapDB; settings = snapSettings; dirty.clear();
+    throw e;
+  }
+}
+
+// ---------- generic CRUD ----------
+export function list<K extends CollectionName>(name: K): Schema[K][] { return db[name] as Schema[K][]; }
+export function get<K extends CollectionName>(name: K, id?: string): Schema[K] | undefined {
+  if (!id) return undefined;
+  return (db[name] as Schema[K][]).find((r) => r.id === id);
+}
+type Input<K extends CollectionName> = Omit<Schema[K], 'id' | 'createdAt' | 'updatedAt'> & { id?: string };
+
+/** Insert or update by id. Re-submitting the same id never creates a duplicate. */
+export function save<K extends CollectionName>(name: K, data: Input<K>): Schema[K] {
+  const arr = db[name] as Schema[K][];
+  const idx = data.id ? arr.findIndex((r) => r.id === data.id) : -1;
+  const now = nowIso();
+  let rec: Schema[K];
+  let next: Schema[K][];
+  if (idx >= 0) {
+    rec = { ...arr[idx], ...(data as object), id: arr[idx].id, createdAt: arr[idx].createdAt, updatedAt: now } as Schema[K];
+    next = arr.slice(); next[idx] = rec;
+  } else {
+    rec = { ...(data as object), id: data.id || uid(), createdAt: now, updatedAt: now } as Schema[K];
+    next = [...arr, rec];
+  }
+  (db as any)[name] = next;
+  touch(name);
+  return rec;
+}
+export function remove<K extends CollectionName>(name: K, id: string) {
+  (db as any)[name] = (db[name] as Schema[K][]).filter((r) => r.id !== id);
+  touch(name);
+}
+export function removeWhere<K extends CollectionName>(name: K, pred: (r: Schema[K]) => boolean) {
+  const arr = db[name] as Schema[K][];
+  const next = arr.filter((r) => !pred(r));
+  if (next.length !== arr.length) { (db as any)[name] = next; touch(name); }
+}
+
+export function peekNumber(kind: string): string {
+  const prefix = settings.invoice.prefixes[kind] || kind.toUpperCase();
+  const n = (settings.counters[kind] || 0) + 1;
+  return `${prefix}-${String(n).padStart(4, '0')}`;
+}
+export function nextNumber(kind: string): string {
+  const no = peekNumber(kind);
+  settings = { ...settings, counters: { ...settings.counters, [kind]: (settings.counters[kind] || 0) + 1 } };
+  touch('settings');
+  return no;
+}
+export function saveSettings(patch: Partial<Settings>) {
+  settings = mergeSettings({ ...settings, ...patch });
+  touch('settings');
+}
+
+/** Is this record id used anywhere else? Used to protect master data from accidental deletion. */
+export function isReferenced(id: string, exceptCollection?: CollectionName): boolean {
+  const has = (v: unknown): boolean => {
+    if (v === id) return true;
+    if (Array.isArray(v)) return v.some(has);
+    if (v && typeof v === 'object') return Object.entries(v as object).some(([k, x]) => k !== 'id' && has(x));
+    return false;
+  };
+  return COLLECTIONS.some((c) => c !== exceptCollection && (db[c] as unknown[]).some(has));
+}
+
+// ---------- backup / restore ----------
+export interface BackupFile { app: 'RAM FOODS ERP'; version: 1; exportedAt: string; data: Record<string, unknown>; settings: Settings }
+export function exportAll(markExport = true): BackupFile {
+  if (markExport) { settings = { ...settings, lastExportAt: nowIso() }; touch('settings'); }
+  return { app: 'RAM FOODS ERP', version: 1, exportedAt: nowIso(), data: { ...(db as object) }, settings };
+}
+export function validateBackup(obj: any): string | null {
+  if (!obj || typeof obj !== 'object') return 'This file is not a valid RAM FOODS backup.';
+  if (obj.app !== 'RAM FOODS ERP') return 'This file was not created by RAM FOODS.';
+  if (!obj.data || typeof obj.data !== 'object') return 'Backup file has no data.';
+  for (const c of COLLECTIONS) {
+    const v = obj.data[c];
+    if (v === undefined) continue;
+    if (!Array.isArray(v)) return `Backup is damaged: "${c}" is not a list.`;
+    if (v.some((r: any) => !r || typeof r.id !== 'string')) return `Backup is damaged: some "${c}" records have no ID.`;
+  }
+  if (obj.settings && typeof obj.settings !== 'object') return 'Backup settings are damaged.';
+  return null;
+}
+export function summarizeBackup(obj: BackupFile) {
+  const counts: Record<string, number> = {};
+  COLLECTIONS.forEach((c) => (counts[c] = Array.isArray(obj.data[c]) ? (obj.data[c] as unknown[]).length : 0));
+  return { exportedAt: obj.exportedAt, counts, total: Object.values(counts).reduce((a, b) => a + b, 0) };
+}
+interface Snapshot { createdAt: string; reason: string; file: BackupFile }
+export function takeSnapshot(reason: string) {
+  const snap: Snapshot = { createdAt: nowIso(), reason, file: exportAll(false) };
+  return writeRaw('__snapshot', JSON.stringify(snap));
+}
+export function getSnapshotInfo(): { createdAt: string; reason: string } | null {
+  const raw = readRaw('__snapshot');
+  if (!raw) return null;
+  try { const s = JSON.parse(raw) as Snapshot; return { createdAt: s.createdAt, reason: s.reason }; } catch { return null; }
+}
+function applyBackup(file: BackupFile) {
+  const nd = emptyDB();
+  for (const c of COLLECTIONS) (nd as any)[c] = Array.isArray(file.data[c]) ? file.data[c] : [];
+  db = nd;
+  settings = mergeSettings(file.settings || null);
+  COLLECTIONS.forEach((c) => dirty.add(c)); dirty.add('settings');
+  persist(); emit();
+}
+export function importAll(file: BackupFile) {
+  const err = validateBackup(file);
+  if (err) throw new AppError(err);
+  if (!takeSnapshot('Before importing a backup')) throw new AppError('Could not save a safety copy of your current data, so nothing was changed.');
+  applyBackup(file);
+}
+export function restorePrevious() {
+  const raw = readRaw('__snapshot');
+  if (!raw) throw new AppError('There is no previous backup to restore.');
+  let snap: Snapshot;
+  try { snap = JSON.parse(raw); } catch { throw new AppError('The previous backup is damaged.'); }
+  const err = validateBackup(snap.file);
+  if (err) throw new AppError(err);
+  const current = exportAll(false);
+  applyBackup(snap.file);
+  writeRaw('__snapshot', JSON.stringify({ createdAt: nowIso(), reason: 'Before restoring previous backup', file: current }));
+}
+export function clearAll() {
+  if (!takeSnapshot('Before clearing all data')) throw new AppError('Could not save a safety copy of your data, so nothing was cleared.');
+  const seeds = seedMasters();
+  const nd = emptyDB();
+  for (const c of COLLECTIONS) if ((seeds as any)[c]) (nd as any)[c] = (seeds as any)[c];
+  db = nd;
+  settings = defaultSettings();
+  COLLECTIONS.forEach((c) => dirty.add(c)); dirty.add('settings');
+  persist(); emit();
+}
+/** Daily automatic safety copy (kept as the "previous backup"). */
+export function autoSnapshot() {
+  const info = getSnapshotInfo();
+  const hasData = db.purchases.length + db.salesInvoices.length + db.batches.length + db.payments.length > 0;
+  if (!hasData) return;
+  if (info && Date.now() - new Date(info.createdAt).getTime() < 24 * 3600 * 1000) return;
+  takeSnapshot('Automatic daily backup');
+}
+
+/** Development helper: loads a prepared data file once (version 2). Replaces an earlier starter load, after saving a safety copy. */
+export function loadStarterDataOnce(file: BackupFile): boolean {
+  if (readRaw('__starter_v2')) return false;
+  writeRaw('__starter_v2', '1');
+  const had = !!readRaw('__starter_loaded');
+  if (!had && (db.purchases.length || db.salesInvoices.length || db.batches.length)) return false;
+  importAll(file);
+  return true;
+}
+
+// keep several browser tabs in sync
+if (typeof window !== 'undefined') {
+  load();
+  window.addEventListener('storage', (e) => {
+    if (e.key && e.key.startsWith(PREFIX) && !e.key.includes(':corrupt:') && !e.key.endsWith('__snapshot')) { load(); emit(); }
+  });
+}
