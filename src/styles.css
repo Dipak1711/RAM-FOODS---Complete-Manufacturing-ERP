@@ -506,3 +506,8 @@ body{font-size:13.5px}
 .stat-green{background:linear-gradient(115deg,#fff 40%,#e6f5e1 150%)}.stat-orange{background:linear-gradient(115deg,#fff 40%,#ffeedd 150%)}
 .stat-blue{background:linear-gradient(115deg,#fff 40%,#e0eeff 150%)}.stat-red{background:linear-gradient(115deg,#fff 40%,#ffe4df 150%)}
 .stat-value{font-size:21px;font-weight:800;color:#0f2a17}
+
+/* Summary cards = same soft gradient style as the dashboard stat cards (no circle) */
+.summary-item::after{display:none}
+.summary-item{background:linear-gradient(115deg,#fff 40%,var(--bg) 150%);border:1px solid #edf1ed;box-shadow:0 2px 10px rgba(30,70,40,.06)}
+.summary-item:hover,.stat:not(:disabled):hover{box-shadow:0 8px 22px rgba(20,83,45,.12);border-color:var(--leaf)}
