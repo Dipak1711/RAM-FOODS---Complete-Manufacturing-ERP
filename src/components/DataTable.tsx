@@ -57,7 +57,7 @@ export function DataTable<T extends { id: string }>({ rows, columns, search = tr
             <tbody>
               {shown.map((r) => (
                 <tr key={r.id} className={onRowClick ? 'clickable' : ''} onClick={() => onRowClick?.(r)}>
-                  {columns.map((c, i) => <td key={i} className={c.align ? `t-${c.align}` : ''}>{c.render ? c.render(r) : String(txt(c, r))}</td>)}
+                  {columns.map((c, i) => <td key={i} data-label={c.header} className={c.align ? `t-${c.align}` : ''}>{c.render ? c.render(r) : String(txt(c, r))}</td>)}
                 </tr>
               ))}
             </tbody>
