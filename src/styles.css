@@ -335,7 +335,7 @@ body{font-size:13.5px}
 
 .section-title{margin-top:20px}
 
-@media (max-width:1100px),(max-height:660px){
+@media (max-width:1300px),(max-height:700px){
   .dash-fit{height:auto;min-height:0;display:block}
   .dash-fit>*{margin-bottom:14px!important}
   .dash-fit .chart-row,.dash-fit .bottom-row{display:grid;grid-template-columns:1fr}
@@ -548,7 +548,7 @@ body{font-size:13.5px}
 }
 
 /* Small screens: dashboard top block flows normally (must come after the fixed-height rules above) */
-@media (max-width:1100px),(max-height:660px){
+@media (max-width:1300px),(max-height:700px){
   .dash-fit{height:auto!important;min-height:0!important;display:block!important;grid-template-rows:none!important}
   .dash-fit>*{margin-bottom:12px!important}
   .dash-fit .kpi-grid{display:grid}
@@ -558,11 +558,11 @@ body{font-size:13.5px}
   .dash-fit .bottom-row>.card{height:auto;min-height:260px}
   .section-title{margin-top:8px}
 }
-@media (min-width:641px) and (max-width:1100px){.dash-fit .kpi-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.dash-fit .chart-row,.dash-fit .bottom-row{grid-template-columns:1fr 1fr}.dash-fit .chart-row>.card:first-child{grid-column:1/-1}}
+@media (min-width:641px) and (max-width:1300px){.dash-fit .kpi-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.dash-fit .chart-row,.dash-fit .bottom-row{grid-template-columns:1fr 1fr}.dash-fit .chart-row>.card:first-child{grid-column:1/-1}}
 @media (max-width:900px){
   .sidebar:not(.open){box-shadow:none}
 }
-@media (max-width:1100px),(max-height:660px){
+@media (max-width:1300px),(max-height:700px){
   .dash-fit .chart-row>.card{height:auto}
   .dash-fit .chart-row>.card:first-child{height:290px}
   .dash-fit .donut-wrap{height:190px}
@@ -596,4 +596,18 @@ body{font-size:13.5px}
   .table tfoot{display:block}.table tfoot tr{display:flex;flex-wrap:wrap;justify-content:space-between;padding:10px 14px;background:#f3f7f3;border-top:2px solid var(--line)}
   .table tfoot td{display:block;border:0;padding:2px 6px;background:none}.table tfoot td::before{display:none}
   .pager{padding:10px 12px;flex-wrap:wrap;gap:8px}
+}
+
+/* Final polish: no truncated sidebar labels / KPI labels */
+.sb-head{font-size:14px;font-weight:650;gap:12px}
+.sb-label{text-overflow:clip}
+.dash-fit .kpi-l{white-space:normal;line-height:1.15;font-size:11.5px}
+.dash-fit .kpi-img{width:clamp(32px,5vh,42px);height:clamp(32px,5vh,42px)}
+
+.sb-head{font-size:13.5px;font-weight:600}
+.chart-fill{overflow:hidden}.chart-fill svg.mb-svg{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+@media (max-width:640px){
+  .lines{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .lines table{min-width:700px}
+  .lines .foot{position:sticky;left:0}
 }

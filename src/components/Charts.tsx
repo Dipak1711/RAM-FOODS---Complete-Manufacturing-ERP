@@ -109,7 +109,7 @@ export function MonthlyBars({ labels, series }: { labels: string[]; series: { na
   return (
     <div ref={ref} className="chart-fill">
       {box.w > 0 && (
-        <svg width={W} height={H} role="img">
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" className="mb-svg">
           <defs>{series.map((s, k) => <linearGradient key={k} id={`mb${k}`} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={s.light} /><stop offset="1" stopColor={s.color} /></linearGradient>)}</defs>
           {ticks.map((t) => (<g key={t}><line x1={L} x2={W - 2} y1={y(t)} y2={y(t)} stroke="#e8eee8" /><text x={L - 6} y={y(t) + 3.5} textAnchor="end" className="ax">{t === 0 ? '0L' : fmtMoney(t)}</text></g>))}
           {labels.map((_, i) => <line key={'v' + i} x1={L + i * gw + gw / 2} x2={L + i * gw + gw / 2} y1={T} y2={H - B} stroke="#f2f6f2" />)}

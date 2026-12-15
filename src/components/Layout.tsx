@@ -4,7 +4,7 @@ import { Icon, Logo } from './Icon';
 import { getUiPref, setUiPref, useDB, useSettings } from '../core/store';
 import { buildLedger } from '../core/ledger';
 
-const SIDE_MIN = 200, SIDE_MAX = 420, SIDE_DEFAULT = 260;
+const SIDE_MIN = 200, SIDE_MAX = 420, SIDE_DEFAULT = 290;
 export interface NavItem { label: string; icon: string; path?: string; children?: { label: string; path: string }[] }
 export const NAV: NavItem[] = [
   { label: 'Dashboard', icon: 'home', path: '/' },
