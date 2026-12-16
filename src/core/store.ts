@@ -3,6 +3,7 @@ import type { CollectionName, DB, Schema, Settings } from './types';
 import { defaultSettings, seedMasters } from './seed';
 import { findNegative } from './inventory';
 import { nowIso, uid } from './format';
+import { SAMPLE_COMPANY, SAMPLE_ENTRY_IDS, SAMPLE_GODOWN_DETAILS, SAMPLE_PARTY_IDS } from './sampleIds';
 
 const PREFIX = 'ramfoods:v1:';
 export const COLLECTIONS: CollectionName[] = [
@@ -270,14 +271,49 @@ export function autoSnapshot() {
   takeSnapshot('Automatic daily backup');
 }
 
-/** Development helper: loads a prepared data file once (version 2). Replaces an earlier starter load, after saving a safety copy. */
-export function loadStarterDataOnce(file: BackupFile): boolean {
-  if (readRaw('__starter_v2')) return false;
-  writeRaw('__starter_v2', '1');
-  const had = !!readRaw('__starter_loaded');
-  if (!had && (db.purchases.length || db.salesInvoices.length || db.batches.length)) return false;
-  importAll(file);
-  return true;
+/** True when this browser once received the sample (demo) data and it has not been removed yet. */
+export function needsSampleCleanup(): boolean {
+  return !readRaw('__sample_removed') && !!(readRaw('__starter_v2') || readRaw('__starter_loaded'));
+}
+
+/**
+ * Removes the sample (demo) records loaded by earlier versions, matched by record ID, so anything the user entered stays.
+ * Keeps the dropdown lists. Clears sample company and godown details only if they were never edited.
+ * Saves a safety copy first ("Restore Previous Backup" brings the samples back).
+ */
+export function removeSampleRecords(): number {
+  const entryIds = new Set(Object.values(SAMPLE_ENTRY_IDS).flat());
+  const partyIds = new Set(Object.values(SAMPLE_PARTY_IDS).flat());
+  const has = COLLECTIONS.some((c) => (db[c] as { id: string }[]).some((r) => entryIds.has(r.id) || partyIds.has(r.id)));
+  if (!has) { writeRaw('__sample_removed', '1'); return 0; }
+  if (!takeSnapshot('Before removing sample (demo) records')) return 0;
+  let removed = 0;
+  const drop = (c: CollectionName, gone: (r: { id: string }) => boolean) => {
+    const arr = db[c] as { id: string }[];
+    const next = arr.filter((r) => !gone(r));
+    if (next.length !== arr.length) { removed += arr.length - next.length; (db as any)[c] = next; dirty.add(c); }
+  };
+  // business entries first, then sample parties that nothing points to any more
+  for (const c of Object.keys(SAMPLE_ENTRY_IDS) as CollectionName[]) drop(c, (r) => entryIds.has(r.id));
+  for (const c of Object.keys(SAMPLE_PARTY_IDS) as CollectionName[]) drop(c, (r) => partyIds.has(r.id) && !isReferenced(r.id, c));
+  // sample godown details (names stay: they are dropdown values)
+  const gd = db.godowns.map((g) => {
+    const s = SAMPLE_GODOWN_DETAILS[g.id] as Record<string, unknown> | undefined;
+    if (!s) return g;
+    const x = { ...g } as Record<string, unknown>;
+    for (const k of Object.keys(s)) if (x[k] === s[k]) x[k] = k === 'capacityKg' ? undefined : '';
+    return x as unknown as typeof g;
+  });
+  db.godowns = gd; dirty.add('godowns');
+  // sample company details
+  const comp = { ...settings.company } as Record<string, string>;
+  for (const [k, v] of Object.entries(SAMPLE_COMPANY)) if (comp[k] === v) comp[k] = '';
+  const noEntries = Object.keys(SAMPLE_ENTRY_IDS).every((c) => (db[c as CollectionName] as unknown[]).length === 0);
+  settings = { ...settings, company: comp as unknown as Settings['company'], counters: noEntries ? {} : settings.counters };
+  dirty.add('settings');
+  persist(); emit();
+  writeRaw('__sample_removed', '1');
+  return removed;
 }
 
 // keep several browser tabs in sync

@@ -17,7 +17,7 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
   const store = await import('../src/core/store');
   const { default: App } = await import('../src/App');
   const fs = await import('fs');
-  const backup = JSON.parse(fs.readFileSync('sample-data/ram-foods-sample-backup.json', 'utf8'));
+  const backup = JSON.parse(fs.readFileSync('tests/fixtures/ram-foods-sample-backup.json', 'utf8'));
   store.importAll(backup);
   const auth = await import('../src/core/auth');
   auth.login('admin', 'Admin@123');
@@ -133,6 +133,23 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
     const u = auth.getAuth().users.find((x) => x.username === 'store')!; auth.updateUser(u.id, { name: u.name, username: u.username, role: u.role, active: false });
     auth.logout(); threw = false; try { auth.login('store', 'store-pass-1'); } catch { threw = true; } ok(threw, 'turned-off user cannot sign in');
     cleanup();
+  }
+  { // removing the old sample (demo) records keeps dropdown lists and the user's own data
+    store.importAll(backup);
+    localStorage.setItem('ramfoods:v1:__starter_v2', '1'); localStorage.removeItem('ramfoods:v1:__sample_removed');
+    store.saveSettings({ company: { ...store.getSettings().company, city: 'My Real City' } });
+    const sup = db().suppliers[0];
+    store.save('expenses', { ...(db().expenses[0] as any), id: 'my-own-expense', partyId: sup.id, amount: 123 });
+    ok(store.needsSampleCleanup(), 'sample cleanup needed');
+    const n = store.removeSampleRecords();
+    const d = db();
+    ok(n > 200 && d.purchases.length === 0 && d.salesInvoices.length === 0 && d.payments.length === 0 && d.stockMovements.length === 0, 'sample entries removed');
+    ok(d.expenses.length === 1 && d.expenses[0].id === 'my-own-expense', "user's own entry kept");
+    ok(d.suppliers.length === 1 && d.suppliers[0].id === sup.id, 'sample party still used by own entry is kept, others removed');
+    ok(d.categories.length === 5 && d.products.length === 6 && d.godowns.length === 3 && d.units.length === 3 && d.paymentModes.length === 4 && d.expenseCategories.length === 8, 'dropdown lists kept');
+    ok(!d.godowns.some((g: any) => g.manager), 'sample godown managers cleared');
+    ok(!store.getSettings().company.gstin && !store.getSettings().company.bankDetails && store.getSettings().company.city === 'My Real City', 'sample company details cleared, edited field kept');
+    ok(!store.needsSampleCleanup(), 'cleanup runs once');
   }
   console.log(`\nUI smoke: ${pass} passed, ${fails} failed`);
   process.exit(fails ? 1 : 0);
