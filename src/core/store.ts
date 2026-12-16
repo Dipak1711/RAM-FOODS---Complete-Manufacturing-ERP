@@ -24,6 +24,13 @@ function writeRaw(key: string, value: string): boolean {
   try { localStorage.setItem(PREFIX + key, value); return true; }
   catch { storageIssues.push('Browser storage is full or unavailable. Please export a backup and free some space.'); notifyError(); return false; }
 }
+/** Login accounts and the current session. Kept apart from business data: not in backups, not cleared by "Clear All Data". */
+export function readAuth(name: string): string | null { return readRaw('auth_' + name); }
+export function writeAuth(name: string, value: string | null): boolean {
+  if (value === null) { try { localStorage.removeItem(PREFIX + 'auth_' + name); } catch { /* ignore */ } return true; }
+  return writeRaw('auth_' + name, value);
+}
+export const isAuthKey = (key: string | null) => !!key && key.startsWith(PREFIX + 'auth_');
 /** Small UI preferences (e.g. sidebar width). Not part of business data or backups. */
 export function getUiPref(name: string): string | null { return readRaw('ui_' + name); }
 export function setUiPref(name: string, value: string): void { try { localStorage.setItem(PREFIX + 'ui_' + name, value); } catch { /* ignore */ } }
@@ -277,6 +284,6 @@ export function loadStarterDataOnce(file: BackupFile): boolean {
 if (typeof window !== 'undefined') {
   load();
   window.addEventListener('storage', (e) => {
-    if (e.key && e.key.startsWith(PREFIX) && !e.key.includes(':corrupt:') && !e.key.endsWith('__snapshot')) { load(); emit(); }
+    if (e.key && e.key.startsWith(PREFIX) && !e.key.includes(':corrupt:') && !e.key.endsWith('__snapshot') && !isAuthKey(e.key)) { load(); emit(); }
   });
 }

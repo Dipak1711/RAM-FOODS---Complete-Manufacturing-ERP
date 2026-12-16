@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Icon, Logo } from './Icon';
 import { getUiPref, setUiPref, useDB, useSettings } from '../core/store';
 import { buildLedger } from '../core/ledger';
+import { ROLES, canAccess, logout, useAuth } from '../core/auth';
 
 const SIDE_MIN = 200, SIDE_MAX = 420, SIDE_DEFAULT = 290;
 export interface NavItem { label: string; icon: string; path?: string; children?: { label: string; path: string }[] }
@@ -29,6 +30,7 @@ const QUICK = [
   { label: 'New Onion Purchase', to: '/purchase/onion?new=1' }, { label: 'New Outside Purchase', to: '/purchase/outside?new=1' }, { label: 'New Yard Entry', to: '/yard?new=1' },
   { label: 'New Processing Batch', to: '/production/batches?new=1' }, { label: 'New Sales Invoice', to: '/sales/invoices?new=1' }, { label: 'Record Payment', to: '/accounts/payments?new=1' }, { label: 'Add Expense', to: '/accounts/expenses?new=1' },
 ];
+const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() || '').join('') || '?';
 const titleFor = (path: string) => {
   for (const n of NAV) { if (n.path === path) return n.label; for (const c of n.children || []) if (c.path === path) return c.label; }
   return 'RAM FOODS';
@@ -37,6 +39,11 @@ const titleFor = (path: string) => {
 export function Layout() {
   const loc = useLocation(); const nav = useNavigate(); const s = useSettings();
   const db = useDB();
+  const { me } = useAuth();
+  const role = me?.role;
+  const navItems = NAV.map((n) => (n.children ? { ...n, children: n.children.filter((c) => canAccess(role, c.path)) } : n))
+    .filter((n) => (n.children ? n.children.length > 0 : canAccess(role, n.path!)));
+  const quickItems = QUICK.filter((q) => canAccess(role, q.to.split('?')[0]));
   const pendingCount = db.yardEntries.filter((y) => y.qtyReceivedKg === undefined).length + db.cheques.filter((c) => c.status === 'Issued' || c.status === 'Pending').length + buildLedger(db).filter((d) => d.outstanding > 0.005).length;
   const trail: { label: string; to?: string }[] = [];
   for (const n of NAV) {
@@ -67,6 +74,13 @@ export function Layout() {
     '/inventory/transfer': 0,
   };
   const [quick, setQuick] = useState(false);
+  const [userMenu, setUserMenu] = useState(false);
+  useEffect(() => {
+    if (!userMenu) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setUserMenu(false); };
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
+  }, [userMenu]);
+  const signOut = () => { setUserMenu(false); logout(); nav('/login', { replace: true }); };
   const [openGroup, setOpenGroup] = useState<string | null | undefined>(undefined); // undefined = follow current page; one group open at a time
   useEffect(() => { setOpen(false); setQuick(false); setOpenGroup(undefined); window.scrollTo(0, 0); }, [loc.pathname]);
   useEffect(() => { document.title = `${titleFor(loc.pathname)} · ${s.company.name}`; }, [loc.pathname, s.company.name]);
@@ -76,7 +90,7 @@ export function Layout() {
       <aside className={`sidebar ${open ? 'open' : ''}`}>
         <div className="brand-row"><Logo size={40} /><div><div className="brand-name">{s.company.name}</div><div className="brand-tag">ERP SUITE</div></div></div>
         <nav>
-          {NAV.map((n, gi) => {
+          {navItems.map((n, gi) => {
             const kids = n.children;
             const groupActive = kids ? kids.some((c) => c.path === loc.pathname) : n.path === loc.pathname;
             if (!kids) {
@@ -111,18 +125,38 @@ export function Layout() {
           <button className="icon-btn menu-btn" onClick={() => setOpen(true)} aria-label="Menu"><Icon name="menu" /></button>
           <GlobalSearch />
           <div className="grow" />
-          <div className="quick">
+          {quickItems.length > 0 && <div className="quick">
             <button className="btn btn-primary btn-sm" onClick={() => setQuick(!quick)}><Icon name="plus" size={16} />Quick Add</button>
-            {quick && <><div className="scrim transparent" onClick={() => setQuick(false)} /><div className="quick-menu">{QUICK.map((q) => <button key={q.to} onClick={() => nav(q.to)}>{q.label}</button>)}</div></>}
+            {quick && <><div className="scrim transparent" onClick={() => setQuick(false)} /><div className="quick-menu">{quickItems.map((q) => <button key={q.to} onClick={() => nav(q.to)}>{q.label}</button>)}</div></>}
+          </div>}
+          {canAccess(role, '/accounts/payables') && <button className="icon-btn bell" aria-label="Notifications" onClick={() => nav('/accounts/payables')}><Icon name="bell" size={22} />{pendingCount > 0 && <i>{pendingCount > 99 ? '99+' : pendingCount}</i>}</button>}
+          <div className="quick user-wrap">
+            <button type="button" className="user-chip" aria-haspopup="menu" aria-expanded={userMenu} onClick={() => setUserMenu(!userMenu)}><span className="avatar">{initials(me?.name || '')}</span><span className="uc-meta"><b>{me?.name}</b><span>{role ? ROLES[role].label : ''}</span></span><Icon name="down" size={16} /></button>
+            {userMenu && <><div className="scrim transparent" onClick={() => setUserMenu(false)} /><div className="quick-menu user-menu" role="menu">
+              <div className="um-head"><span className="avatar">{initials(me?.name || '')}</span><div><b>{me?.name}</b><small>{role ? ROLES[role].label : ''} · @{me?.username}</small></div></div>
+              {role === 'admin' && <button role="menuitem" onClick={() => { setUserMenu(false); nav('/masters?tab=users'); }}><Icon name="users" size={16} />Manage Users &amp; Roles</button>}
+              <button role="menuitem" onClick={signOut}><Icon name="swap" size={16} />Switch Role</button>
+              <button role="menuitem" className="um-logout" onClick={signOut}><Icon name="undo" size={16} />Log Out</button>
+            </div></>}
           </div>
-          <button className="icon-btn bell" aria-label="Notifications" onClick={() => nav('/accounts/payables')}><Icon name="bell" size={22} />{pendingCount > 0 && <i>{pendingCount > 99 ? '99+' : pendingCount}</i>}</button>
-          <div className="user-chip"><img className="avatar" src="/img/avatar.jpg" alt="" /><span className="uc-meta"><b>Admin User</b><span>Administrator</span></span><Icon name="down" size={16} /></div>
         </header>
         <main className="content">
           {trail.length > 0 && <nav className="crumbs" aria-label="Breadcrumb"><NavLink to="/" className="crumb-home"><Icon name="home" size={14} /></NavLink>{trail.map((t, i) => <span key={i} className="crumb-part"><Icon name="chevron" size={13} />{t.to && i < trail.length - 1 ? <NavLink to={t.to}>{t.label}</NavLink> : <b>{t.label}</b>}</span>)}</nav>}
-          <Outlet />
+          {canAccess(role, loc.pathname) ? <Outlet /> : <NoAccess roleLabel={role ? ROLES[role].label : ''} />}
         </main>
       </div>
+    </div>
+  );
+}
+
+function NoAccess({ roleLabel }: { roleLabel: string }) {
+  const nav = useNavigate();
+  return (
+    <div className="card no-access">
+      <Icon name="alert" size={30} />
+      <h2>You don't have access to this page</h2>
+      <p className="muted">Your role ({roleLabel}) can't open this module. Ask the Administrator if you need it, or switch to another user.</p>
+      <button className="btn btn-primary" onClick={() => nav('/')}>Go to Dashboard</button>
     </div>
   );
 }

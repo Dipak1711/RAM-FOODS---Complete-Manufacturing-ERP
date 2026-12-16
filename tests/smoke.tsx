@@ -19,6 +19,8 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
   const fs = await import('fs');
   const backup = JSON.parse(fs.readFileSync('sample-data/ram-foods-sample-backup.json', 'utf8'));
   store.importAll(backup);
+  const auth = await import('../src/core/auth');
+  auth.login('admin', 'Admin@123');
   let pass = 0, fails = 0;
   const ok = (c: any, m: string) => { if (c) pass++; else { fails++; console.log('FAIL:', m); } };
   const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 10)); });
@@ -32,7 +34,7 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
   // 3. every report renders
   { const r = await mount('/reports'); const pills = Array.from(r.container.querySelectorAll('.report-pill')) as HTMLElement[]; ok(pills.length === 16, '16 reports'); for (const p of pills) { errors.length = 0; await act(async () => { fireEvent.click(p); }); ok(errors.length === 0, `report ${p.textContent}`); ok(r.container.querySelectorAll('tbody tr').length > 0 || /No data/.test(r.container.textContent || ''), `report rows ${p.textContent}`); } }
   // 4. every master tab renders + opens add form
-  { const r = await mount('/masters'); const tabs = Array.from(r.container.querySelectorAll('.tab')) as HTMLElement[]; ok(tabs.length === 16, '16 master tabs'); for (const t of tabs) { errors.length = 0; await act(async () => { fireEvent.click(t); }); ok(errors.length === 0, `tab ${t.textContent}`); } }
+  { const r = await mount('/masters'); const tabs = Array.from(r.container.querySelectorAll('.tab')) as HTMLElement[]; ok(tabs.length === 17, '17 master tabs'); for (const t of tabs) { errors.length = 0; await act(async () => { fireEvent.click(t); }); ok(errors.length === 0, `tab ${t.textContent}`); } }
   // 5. open each "New" form, empty save shows an error, cancel closes
   const newBtns: [string, RegExp][] = [['/purchase/onion', /New Purchase/], ['/purchase/outside', /New Outside Purchase/], ['/yard', /New Yard Entry/], ['/production/batches', /New Batch/], ['/inventory/transfer', /New Transfer/], ['/inventory/stock', /Opening Stock/], ['/brokers/orders', /New Requirement/], ['/sales/orders', /New Sales Order/], ['/sales/invoices', /New Invoice/], ['/sales/returns', /New Sales Return/], ['/jobwork/given', /New Job Work/], ['/jobwork/received', /New Job Work/], ['/accounts/payments', /Record Payment/], ['/accounts/expenses', /Add Expense/], ['/inventory/godowns', /Add Godown/]];
   for (const [rt, re] of newBtns) {
@@ -93,6 +95,44 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
   { // backup export/import buttons
     const r = await mount('/masters?tab=backup'); void r; dom.window.location.hash = '#/masters'; const r2 = await mount('/masters'); const tab = Array.from(r2.container.querySelectorAll('.tab')).find((t) => /Backup/.test(t.textContent || '')) as HTMLElement; await act(async () => { fireEvent.click(tab); });
     ok(/Export Full Data Backup/.test(r2.container.textContent || '') && /Restore Previous Backup/.test(r2.container.textContent || ''), 'backup panel'); cleanup();
+  }
+  { // sign-in, roles and the user menu
+    const text = (r: any) => r.container.textContent || '';
+    auth.addUser({ name: 'Store Person', username: 'store', role: 'production', password: 'store-pass-1' });
+    auth.addUser({ name: 'Accounts Person', username: 'accounts', role: 'accountant', password: 'acct-pass-1' });
+    let threw = false; try { auth.addUser({ name: 'Dup', username: 'STORE', role: 'manager', password: 'xxxxxx' }); } catch { threw = true; } ok(threw, 'duplicate username refused');
+    threw = false; try { auth.deleteUser(auth.getAuth().me!.id); } catch { threw = true; } ok(threw, 'cannot delete yourself');
+    const r = await mount('/'); const chip = r.container.querySelector('.user-chip') as HTMLElement;
+    ok(chip.tagName === 'BUTTON' && /Admin User/.test(chip.textContent || '') && /Administrator/.test(chip.textContent || ''), 'chip shows signed-in user');
+    await act(async () => { fireEvent.click(chip); });
+    const items = Array.from(document.querySelectorAll('.user-menu button')).map((b) => b.textContent);
+    ok(items.some((t) => /Switch Role/.test(t || '')) && items.some((t) => /Log Out/.test(t || '')) && items.some((t) => /Manage Users/.test(t || '')), 'user menu items');
+    await act(async () => { fireEvent.click(Array.from(document.querySelectorAll('.user-menu button')).find((b) => /Log Out/.test(b.textContent || '')) as HTMLElement); }); await flush();
+    ok(!auth.getAuth().me && /#\/login/.test(dom.window.location.hash) && /Sign in/.test(text(r)), 'log out goes to login page');
+    const typeIn = (label: RegExp, v: string) => { const el = r.container.querySelector(/User/.test(String(label)) ? '#login-user' : '#login-password') as HTMLInputElement; fireEvent.change(el, { target: { value: v } }); };
+    const tabs = Array.from(r.container.querySelectorAll('.login-tabs button')) as HTMLElement[];
+    ok(tabs.length === 4, 'four role tabs on login page');
+    await act(async () => { fireEvent.click(tabs.find((t) => /Production/.test(t.textContent || ''))!); });
+    ok((r.container.querySelector('#login-user') as HTMLInputElement).value === 'production' && /Store@123/.test(text(r)), 'role tab fills demo login');
+    typeIn(/Username/, 'store'); typeIn(/Password/, 'wrong-pass');
+    await act(async () => { fireEvent.submit(r.container.querySelector('form')!); }); await flush();
+    ok(!auth.getAuth().me && /Wrong username or password/.test(text(r)), 'wrong password refused');
+    typeIn(/Username/, 'store'); typeIn(/Password/, 'store-pass-1');
+    await act(async () => { fireEvent.submit(r.container.querySelector('form')!); }); await flush();
+    ok(auth.getAuth().me?.username === 'store', 'production user signed in');
+    const side = () => r.container.querySelector('.sidebar')?.textContent || '';
+    ok(/Production & Processing/.test(side()) && !/Sales Management/.test(side()) && !/Accounts/.test(side()), 'production sidebar limited');
+    cleanup();
+    const r2 = await mount('/sales/invoices'); ok(/don't have access/.test(text(r2)), 'production blocked from sales');
+    auth.logout(); auth.login('accounts', 'acct-pass-1');
+    const r3 = await mount('/masters?tab=users'); ok(/Only an Administrator/.test(text(r3)) || /don't have access/.test(text(r3)), 'accountant blocked from users');
+    const r4 = await mount('/accounts/payments'); ok(!/don't have access/.test(text(r4)), 'accountant opens payments');
+    auth.logout(); cleanup();
+    await mount('/reports'); ok(/#\/login/.test(dom.window.location.hash), 'signed-out visit redirects to login');
+    auth.login('admin', 'Admin@123');
+    const u = auth.getAuth().users.find((x) => x.username === 'store')!; auth.updateUser(u.id, { name: u.name, username: u.username, role: u.role, active: false });
+    auth.logout(); threw = false; try { auth.login('store', 'store-pass-1'); } catch { threw = true; } ok(threw, 'turned-off user cannot sign in');
+    cleanup();
   }
   console.log(`\nUI smoke: ${pass} passed, ${fails} failed`);
   process.exit(fails ? 1 : 0);

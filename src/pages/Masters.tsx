@@ -7,21 +7,27 @@ import { clearAll, exportAll, getSnapshotInfo, importAll, restorePrevious, saveS
 import { downloadFile } from '../core/export';
 import { fmtDateTime } from '../core/format';
 import { Icon } from '../components/Icon';
+import { UsersPanel } from './Users';
+import { canSeeTab, useAuth } from '../core/auth';
 import type { Settings, TaxMode } from '../core/types';
 
 const TABS = [
   ...['suppliers', 'customers', 'brokers', 'products', 'onionTypes', 'categories', 'departments', 'divisions', 'godowns', 'jobWorkCompanies', 'units', 'paymentModes', 'expenseCategories'].map((k) => ({ id: k, label: MASTERS[k].title })),
-  { id: 'company', label: 'Company Information' }, { id: 'gst', label: 'GST & Invoice Settings' }, { id: 'backup', label: 'Backup & Data' },
+  { id: 'company', label: 'Company Information' }, { id: 'gst', label: 'GST & Invoice Settings' }, { id: 'users', label: 'Users' }, { id: 'backup', label: 'Backup & Data' },
 ];
 
 export default function Masters() {
   const [sp, setSp] = useSearchParams();
-  const tab = sp.get('tab') || 'suppliers';
+  const { me } = useAuth();
+  const tabs = TABS.filter((t) => canSeeTab(me?.role, t.id));
+  const want = sp.get('tab') || 'suppliers';
+  const tab = tabs.some((t) => t.id === want) ? want : tabs[0].id;
   return (
     <>
-      <PageHeader title="Masters & Settings" subtitle="Manage your parties, products, godowns, company details and data backup. No code changes needed." />
-      <Tabs tabs={TABS} value={tab} onChange={(t) => setSp({ tab: t })} />
-      {MASTERS[tab] ? <MasterManager key={tab} master={tab} /> : tab === 'company' ? <CompanyForm /> : tab === 'gst' ? <GstForm /> : <BackupPanel />}
+      <PageHeader title="Masters & Settings" subtitle="Manage your parties, products, godowns, company details, users and data backup. No code changes needed." />
+      {want !== tab && <div className="form-error" role="alert"><Icon name="alert" size={16} />Only an Administrator can open that section.</div>}
+      <Tabs tabs={tabs} value={tab} onChange={(t) => setSp({ tab: t })} />
+      {MASTERS[tab] ? <MasterManager key={tab} master={tab} /> : tab === 'company' ? <CompanyForm /> : tab === 'gst' ? <GstForm /> : tab === 'users' ? <UsersPanel /> : <BackupPanel />}
     </>
   );
 }

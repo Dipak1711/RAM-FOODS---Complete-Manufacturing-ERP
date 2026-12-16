@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { ReactNode, useEffect, useState } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { UIHost, toast } from './components/ui';
 import { onStorageError, storageIssues } from './core/store';
@@ -14,6 +14,15 @@ import { JobWorkGivenPage, JobWorkReceivedPage } from './pages/JobWork';
 import { Expenses, Outstanding, Payments } from './pages/Accounts';
 import Reports from './pages/Reports';
 import Masters from './pages/Masters';
+import Login from './pages/Login';
+import { useAuth } from './core/auth';
+
+/** Sends anyone who is not signed in to the login page, then back to where they were going. */
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { me } = useAuth(); const loc = useLocation();
+  if (!me) return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
+  return <>{children}</>;
+}
 
 export default function App() {
   const [, setTick] = useState(0);
@@ -25,7 +34,8 @@ export default function App() {
   return (
     <>
       <Routes>
-        <Route element={<Layout />}>
+        <Route path="login" element={<Login />} />
+        <Route element={<RequireAuth><Layout /></RequireAuth>}>
           <Route index element={<Dashboard />} />
           <Route path="purchase/onion" element={<Purchases mode="own" />} />
           <Route path="purchase/outside" element={<Purchases mode="outside" />} />
