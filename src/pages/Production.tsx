@@ -66,7 +66,7 @@ function BatchForm({ record, onClose }: { record?: Batch; onClose: () => void })
           <Field label="Batch No."><ReadOnly>{record?.no || peekNumber('batch')}</ReadOnly></Field>
           <Field label="Processing Date" required><Input type="date" value={f.date} onChange={set('date')} /></Field>
           <Field label="Raw Material" required span={2}><MasterSelect master="products" value={f.rawProductId} onChange={onRaw} filter={(p) => rawProducts.some((r) => r.id === p.id)} defaults={{ categoryId: rawCat }} /></Field>
-          <Field label="Take Raw Material From Godown" required span={2}><MasterSelect master="godowns" value={f.godownId} onChange={set('godownId')} /></Field>
+          <Field label="Take From Godown" required><MasterSelect master="godowns" value={f.godownId} onChange={set('godownId')} /></Field>
           <Field label="Number of Bags" hint="Bags taken from stock"><NumInput value={f.bags} onChange={onBags} /></Field>
           <Field label="Bag Weight (KG)" hint="From Settings. Editable for this batch"><NumInput value={f.bagWeight} onChange={onBagWeight} /></Field>
           <Field label="Input Quantity (KG)" required hint="Bags × Bag Weight. You can also type the total weight"><NumInput value={f.inputQty} onChange={onQty} /></Field>

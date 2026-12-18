@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Icon } from './Icon';
 import { useDB, save } from '../core/store';
 import type { CollectionName } from '../core/types';
@@ -63,6 +64,9 @@ export function Modal({ title, children, footer, onClose, size = 'md', page }: {
     document.body.style.overflow = 'hidden';
     return () => { document.removeEventListener('keydown', h); document.body.style.overflow = ''; };
   }, [onClose]);
+  // a full-page form must go away when the user clicks any sidebar link (even to the same route)
+  const loc = useLocation(); const startKey = useRef(loc.key); const closeRef = useRef(onClose); closeRef.current = onClose;
+  useEffect(() => { if (loc.key !== startKey.current && page) closeRef.current(); }, [loc.key]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className={`modal-backdrop ${page ? 'page' : ''}`} onMouseDown={(e) => !page && e.target === e.currentTarget && onClose()}>
       <div className={`modal modal-${size}`} role="dialog" aria-modal="true">
