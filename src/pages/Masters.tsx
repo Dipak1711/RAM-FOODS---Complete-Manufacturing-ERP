@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { PageHeader, Tabs, Card, Field, FormGrid, Input, NumInput, Select, Textarea, toast, toastError, confirmDialog, Badge } from '../components/ui';
+import { AccessControl } from './AccessControl';
+import { Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { PageHeader, Card, Field, FormGrid, Input, NumInput, Select, Textarea, toast, toastError, confirmDialog, Badge } from '../components/ui';
 import { MasterManager } from './MasterManager';
 import { MASTERS } from '../core/masterdefs';
 import { clearAll, exportAll, getSnapshotInfo, importAll, restorePrevious, saveSettings, summarizeBackup, useSettings, validateBackup, useDB, BackupFile } from '../core/store';
@@ -11,23 +12,43 @@ import { UsersPanel } from './Users';
 import { canSeeTab, useAuth } from '../core/auth';
 import type { Settings, TaxMode } from '../core/types';
 
-const TABS = [
-  ...['suppliers', 'customers', 'brokers', 'products', 'onionTypes', 'categories', 'departments', 'divisions', 'godowns', 'jobWorkCompanies', 'units', 'paymentModes', 'expenseCategories'].map((k) => ({ id: k, label: MASTERS[k].title })),
-  { id: 'company', label: 'Company Information' }, { id: 'gst', label: 'GST & Invoice Settings' }, { id: 'users', label: 'Users' }, { id: 'backup', label: 'Backup & Data' },
-];
+const LIST_KEYS = ['suppliers', 'customers', 'brokers', 'jobWorkCompanies', 'products', 'onionTypes', 'godowns', 'units', 'categories', 'departments', 'divisions', 'paymentModes', 'expenseCategories', 'jobWorkTypes'];
 
+/** One settings page per sidebar item (Suppliers, Units, Drop-down Lists, Users…). */
 export default function Masters() {
-  const [sp, setSp] = useSearchParams();
+  const { id = 'suppliers' } = useParams();
   const { me } = useAuth();
-  const tabs = TABS.filter((t) => canSeeTab(me?.role, t.id));
-  const want = sp.get('tab') || 'suppliers';
-  const tab = tabs.some((t) => t.id === want) ? want : tabs[0].id;
+  if (!canSeeTab(me?.role, id)) return <div className="form-error" role="alert"><Icon name="alert" size={16} />Only an Administrator can open this page.</div>;
+  if (LIST_KEYS.includes(id)) return <Navigate to={`/settings/lists?list=${id}`} replace />;
+  if (id === 'lists') return <DropdownLists />;
+  if (id === 'users') return <UsersPanel />;
+  if (id === 'access') return <AccessControl />;
+  if (id === 'backup') return <><PageHeader eyebrow="Settings" title="Backup & Data" /><BackupPanel /></>;
+  if (id === 'company') return <><PageHeader eyebrow="Settings" title="Company & Billing" /><CompanyForm /><BagForm /><GstForm /></>;
+  return <Navigate to="/settings/lists" replace />;
+}
+
+/** Every drop-down list in one place: pick a list on the left, edit it on the right. */
+function DropdownLists() {
+  const db = useDB();
+  const [sp, setSp] = useSearchParams();
+  const cur = LIST_KEYS.includes(sp.get('list') || '') ? sp.get('list')! : LIST_KEYS[0];
   return (
     <>
-      <PageHeader title="Masters & Settings" subtitle="Manage your parties, products, godowns, company details, users and data backup. No code changes needed." />
-      {want !== tab && <div className="form-error" role="alert"><Icon name="alert" size={16} />Only an Administrator can open that section.</div>}
-      <Tabs tabs={tabs} value={tab} onChange={(t) => setSp({ tab: t })} />
-      {MASTERS[tab] ? <MasterManager key={tab} master={tab} /> : tab === 'company' ? <CompanyForm /> : tab === 'gst' ? <GstForm /> : tab === 'users' ? <UsersPanel /> : <BackupPanel />}
+      <PageHeader eyebrow="Settings" title="Drop-down Lists" />
+      <div className="lists-layout">
+        <nav className="card lists-nav" aria-label="Lists">
+          {LIST_KEYS.map((k) => (
+            <button key={k} className={`lists-nav-item ${k === cur ? 'on' : ''}`} onClick={() => setSp({ list: k })}>
+              <span className="strong">{MASTERS[k].title}<i>{(db[MASTERS[k].coll] as unknown[]).length}</i></span>
+            </button>
+          ))}
+        </nav>
+        <div className="card lists-body">
+          <div className="card-head"><h3 style={{ margin: 0 }}>{MASTERS[cur].title}</h3></div>
+          <div className="card-nopad"><MasterManager key={cur} master={cur} /></div>
+        </div>
+      </div>
     </>
   );
 }
@@ -55,11 +76,25 @@ function CompanyForm() {
   );
 }
 
+function BagForm() {
+  const s = useSettings(); const db = useDB();
+  const [w, setW] = useState<string | number>(s.bag.defaultWeightKg);
+  return (
+    <Card title="Bag Configuration" actions={<button className="btn btn-primary btn-sm" onClick={() => { const n = Number(w); if (!(n > 0)) return toast('Enter a bag weight more than zero.', 'error'); saveSettings({ bag: { defaultWeightKg: n } }); toast('Bag configuration saved.'); }}>Save</button>}>
+      <p className="muted" style={{ marginTop: 0 }}>The default weight of one bag. It is filled in automatically on Onion Purchase and Processing Batch forms, and can be changed on any single entry. Changing it here never alters entries already saved.</p>
+      <FormGrid cols={3}>
+        <Field label="Default Bag Weight (KG)" required hint="Used when a product has no bag weight of its own"><NumInput value={w} onChange={setW} /></Field>
+      </FormGrid>
+      <p className="hint">To use a different weight for one product (for example Garlic), open it under Products or Onion Types and fill <b>Default Bag Weight (KG)</b>. Products with their own weight: {db.products.filter((p) => p.defaultBagWeightKg).map((p) => `${p.name} (${p.defaultBagWeightKg} KG)`).join(', ') || 'none yet'}.</p>
+    </Card>
+  );
+}
+
 function GstForm() {
   const s = useSettings();
   const [g, setG] = useState({ ...s.gst });
   const [inv, setInv] = useState({ ...s.invoice, prefixes: { ...s.invoice.prefixes } });
-  const prefixLabels: Record<string, string> = { purchase: 'Purchase', yard: 'Marketing Yard', batch: 'Processing Batch', transfer: 'Stock Transfer', brokerOrder: 'Broker Order', brokerage: 'Brokerage', salesOrder: 'Sales Order', invoice: 'Sales Invoice', salesReturn: 'Sales Return', jobGiven: 'Job Work Given', jobReceived: 'Job Work Received', payment: 'Payment Voucher', receipt: 'Payment Receipt', expense: 'Expense', cheque: 'Cheque' };
+  const prefixLabels: Record<string, string> = { purchase: 'Purchase (old)', onionPurchase: 'Onion Purchase', fgPurchase: 'Finished Goods Purchase', batch: 'Processing Batch', transfer: 'Stock Transfer', brokerage: 'Brokerage', salesOrder: 'Sales Order', invoice: 'Sales Invoice', salesReturn: 'Sales Return', jobGiven: 'Job Work Given', jobReceived: 'Job Work Received', payment: 'Payment Voucher', receipt: 'Payment Receipt', expense: 'Expense', cheque: 'Cheque' };
   return (
     <>
       <Card title="GST Settings" actions={<button className="btn btn-primary btn-sm" onClick={() => { saveSettings({ gst: { ...g, defaultRate: Number(g.defaultRate) || 0 } }); toast('GST settings saved.'); }}>Save</button>}>

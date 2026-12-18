@@ -24,7 +24,7 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
   let pass = 0, fails = 0;
   const ok = (c: any, m: string) => { if (c) pass++; else { fails++; console.log('FAIL:', m); } };
   const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 10)); });
-  const routes = ['/', '/purchase/onion', '/purchase/outside', '/purchase/invoices', '/yard', '/production/batches', '/production/reports', '/inventory/stock', '/inventory/godowns', '/inventory/movements', '/inventory/transfer', '/brokers/list', '/brokers/orders', '/brokers/ledger', '/sales/orders', '/sales/invoices', '/sales/returns', '/jobwork/given', '/jobwork/received', '/accounts/receivables', '/accounts/payables', '/accounts/payments', '/accounts/expenses', '/reports', '/masters'];
+  const routes = ['/', '/purchase/onion', '/purchase/outside', '/purchase/invoices', '/production/batches', '/production/reports', '/inventory/stock', '/inventory/godowns', '/inventory/movements', '/inventory/transfer', '/brokers/list', '/brokers/ledger', '/sales/orders', '/sales/invoices', '/sales/returns', '/jobwork/given', '/jobwork/received', '/accounting', '/accounting/vouchers', '/accounting/vouchers/cash-receipt', '/accounting/vouchers/journal', '/accounting/vouchers/contra', '/accounting/accounts', '/accounting/ledger', '/accounting/report', '/accounting/day-book', '/accounting/cash-book', '/accounting/bank-book', '/accounting/receivable', '/accounting/payable', '/accounting/balance-sheet', '/accounting/profit-loss', '/reports', '/masters'];
   const mount = async (route: string) => { cleanup(); dom.window.location.hash = '#' + route; const r = render(<HashRouter><App /></HashRouter>); await flush(); return r; };
   const btn = (r: any, re: RegExp) => Array.from(r.container.ownerDocument.querySelectorAll('button')).filter((b: any) => re.test(b.textContent || '') && !b.disabled) as HTMLElement[];
   // 1. every page renders
@@ -32,11 +32,11 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
   // 2. dashboard shows target numbers
   { const r = await mount('/'); const t = r.container.textContent || ''; for (const x of ['12,50,000', '14,75,000', '45,200', '12,500', '2,25,000', '1,80,000']) ok(t.includes(x), `dashboard has ${x}`); }
   // 3. every report renders
-  { const r = await mount('/reports'); const pills = Array.from(r.container.querySelectorAll('.report-pill')) as HTMLElement[]; ok(pills.length === 16, '16 reports'); for (const p of pills) { errors.length = 0; await act(async () => { fireEvent.click(p); }); ok(errors.length === 0, `report ${p.textContent}`); ok(r.container.querySelectorAll('tbody tr').length > 0 || /No data/.test(r.container.textContent || ''), `report rows ${p.textContent}`); } }
+  { const r = await mount('/reports'); const pills = Array.from(r.container.querySelectorAll('.report-pill')) as HTMLElement[]; ok(pills.length === 15, '15 reports'); for (const p of pills) { errors.length = 0; await act(async () => { fireEvent.click(p); }); ok(errors.length === 0, `report ${p.textContent}`); ok(r.container.querySelectorAll('tbody tr').length > 0 || /No data/.test(r.container.textContent || ''), `report rows ${p.textContent}`); } }
   // 4. every master tab renders + opens add form
-  { const r = await mount('/masters'); const tabs = Array.from(r.container.querySelectorAll('.tab')) as HTMLElement[]; ok(tabs.length === 17, '17 master tabs'); for (const t of tabs) { errors.length = 0; await act(async () => { fireEvent.click(t); }); ok(errors.length === 0, `tab ${t.textContent}`); } }
+  { const ids = ['lists', 'access', 'company', 'users', 'backup']; const nav0 = (await mount('/settings/lists')).container.querySelectorAll('.sb-item').length; ok(nav0 >= 4, 'settings sidebar items'); for (const id of ids) { errors.length = 0; const r = await mount('/settings/' + id); ok((r.container.textContent || '').length > 80 && errors.length === 0, `settings page ${id}`); } const rl = await mount('/settings/lists'); ok(rl.container.querySelectorAll('.lists-nav-item').length === 14, '14 drop-down lists'); }
   // 5. open each "New" form, empty save shows an error, cancel closes
-  const newBtns: [string, RegExp][] = [['/purchase/onion', /New Purchase/], ['/purchase/outside', /New Outside Purchase/], ['/yard', /New Yard Entry/], ['/production/batches', /New Batch/], ['/inventory/transfer', /New Transfer/], ['/inventory/stock', /Opening Stock/], ['/brokers/orders', /New Requirement/], ['/sales/orders', /New Sales Order/], ['/sales/invoices', /New Invoice/], ['/sales/returns', /New Sales Return/], ['/jobwork/given', /New Job Work/], ['/jobwork/received', /New Job Work/], ['/accounts/payments', /Record Payment/], ['/accounts/expenses', /Add Expense/], ['/inventory/godowns', /Add Godown/]];
+  const newBtns: [string, RegExp][] = [['/purchase/onion', /New Purchase/], ['/purchase/outside', /New Finished Goods Purchase/], ['/production/batches', /New Batch/], ['/inventory/transfer', /New Transfer/], ['/inventory/stock', /Opening Stock/], ['/sales/orders', /New Sales Order/], ['/sales/invoices', /New Invoice/], ['/sales/returns', /New Sales Return/], ['/jobwork/given', /New Job Work/], ['/jobwork/received', /New Job Work/], ['/inventory/godowns', /Add Godown/]];
   for (const [rt, re] of newBtns) {
     const r = await mount(rt); const b = btn(r, re)[0]; ok(!!b, `button ${re} on ${rt}`); if (!b) continue;
     await act(async () => { fireEvent.click(b); }); const modal = document.querySelector('.modal'); ok(!!modal, `modal opens ${rt}`); if (!modal) continue;
@@ -49,7 +49,7 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
   // 6. row actions: view / print on list pages
   for (const [rt, title] of [['/purchase/invoices', 'Purchase'], ['/sales/invoices', 'Invoice'], ['/production/batches', 'Batch'], ['/jobwork/received', 'Job Work'], ['/jobwork/given', 'Job Work']] as const) {
     errors.length = 0; const r = await mount(rt); const row = r.container.querySelector('tbody tr.clickable') as HTMLElement; ok(!!row, `row ${rt}`); if (!row) continue;
-    await act(async () => { fireEvent.click(row); }); await flush(); ok(!!document.querySelector('.modal') || rt === '/accounts/payments', `row opens ${rt}`);
+    await act(async () => { fireEvent.click(row); }); await flush(); ok(!!document.querySelector('.modal') || rt.startsWith('/accounting'), `row opens ${rt}`);
     const pr = document.querySelector('.modal .btn-primary'); const close = Array.from(document.querySelectorAll('.modal-foot .btn-ghost')).find((x) => /Close|Cancel/.test(x.textContent || '')) as HTMLElement;
     if (close) await act(async () => { fireEvent.click(close); }); void pr; ok(errors.length === 0, `no errors ${rt}: ${errors[0]}`);
   }
@@ -74,27 +74,35 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
     const n0 = db().salesInvoices.length, s0 = stockOf(main); const r = await mount('/sales/invoices'); await act(async () => { fireEvent.click(btn(r, /New Invoice/)[0]); });
     const m = document.querySelector('.modal')!; await act(async () => { selOpt(m, /^Customer/, /Gupta/); });
     const prodSel = m.querySelector('.lines select') as HTMLSelectElement; const godSel = m.querySelectorAll('.lines select')[1] as HTMLSelectElement; const ins = m.querySelectorAll('.lines input');
-    await act(async () => { fireEvent.change(prodSel, { target: { value: main } }); fireEvent.change(godSel, { target: { value: db().godowns.find((x) => /Finished/.test(x.name))!.id } }); fireEvent.change(ins[0], { target: { value: '99999' } }); fireEvent.change(ins[1], { target: { value: '100' } }); });
+    await act(async () => { fireEvent.change(prodSel, { target: { value: main } }); fireEvent.change(godSel, { target: { value: db().godowns.find((x) => /Finished/.test(x.name))!.id } }); fireEvent.change(ins[2], { target: { value: '99999' } }); fireEvent.change(ins[3], { target: { value: '100' } }); });
     await act(async () => { fireEvent.click(m.querySelector('.modal-foot .btn-primary')!); }); await flush(); ok(!!document.querySelector('.form-error') && /Not enough stock/.test(document.querySelector('.form-error')!.textContent || ''), 'oversell blocked in UI'); ok(db().salesInvoices.length === n0, 'no invoice on oversell');
-    await act(async () => { fireEvent.change(m.querySelectorAll('.lines input')[0], { target: { value: '200' } }); }); await act(async () => { fireEvent.click(m.querySelector('.modal-foot .btn-primary')!); }); await flush();
+    await act(async () => { fireEvent.change(m.querySelectorAll('.lines input')[2], { target: { value: '200' } }); }); await act(async () => { fireEvent.click(m.querySelector('.modal-foot .btn-primary')!); }); await flush();
     ok(db().salesInvoices.length === n0 + 1 && stockOf(main) === s0 - 200, 'UI invoice saved + stock -200'); cleanup();
   }
-  { // payment against pending bill
-    const r = await mount('/accounts/receivables'); const before = db().payments.length; const pay = btn(r, /^Receive$/)[0]; ok(!!pay, 'Receive button'); await act(async () => { fireEvent.click(pay); }); const m = document.querySelector('.modal')!;
-    await act(async () => { setSel(m, /^Amount/, '1000'); }); await act(async () => { fireEvent.click(m.querySelector('.modal-foot .btn-primary')!); }); await flush(); ok(db().payments.length === before + 1, 'UI payment recorded'); cleanup();
+  { // cash receipt voucher: Balaji-style full page form, empty save is refused, save works
+    const r = await mount('/accounting/vouchers/cash-receipt'); const before = db().vouchers.length; await act(async () => { fireEvent.click(btn(r, /Add Cash Receipt/)[0]); }); await flush();
+    ok(!!document.querySelector('.formcard') && /Add Cash Receipt/.test(document.body.textContent || ''), 'voucher form opens as a page');
+    await act(async () => { fireEvent.click(btn({ container: document.body } as any, /Save Cash Receipt/)[0]); }); await flush(); ok(db().vouchers.length === before && !!document.querySelector('.toast-error'), 'empty voucher refused');
+    const acc = await import('../src/core/acctservices'); acc.saveVoucher({ type: 'cash_receipt', date: '2026-06-01', fromId: 'p:' + db().customers[0].id, toId: 'sys:cash', amount: 1000 }); ok(db().vouchers.length === before + 1, 'cash receipt voucher recorded'); cleanup();
   }
   { // delete with confirm
-    const r = await mount('/accounts/expenses'); const n0 = db().expenses.length; const del = r.container.querySelector('tbody .icon-btn.danger') as HTMLElement; await act(async () => { fireEvent.click(del); }); await flush();
+    const r = await mount('/accounting/vouchers/cash-receipt'); const n0 = db().vouchers.length; const del = r.container.querySelector('tbody .pill.del') as HTMLElement; await act(async () => { fireEvent.click(del); }); await flush();
     ok(!!document.querySelector('.modal') && /cannot be undone/.test(document.body.textContent || ''), 'delete asks confirmation'); const yes = Array.from(document.querySelectorAll('.modal-foot .btn-danger'))[0] as HTMLElement; await act(async () => { fireEvent.click(yes); }); await flush();
-    ok(db().expenses.length === n0 - 1, 'expense deleted after confirm'); cleanup();
+    ok(db().vouchers.length === n0 - 1, 'voucher deleted after confirm'); cleanup();
   }
   { // blocked master delete
-    const r = await mount('/masters'); const del = r.container.querySelector('tbody .icon-btn.danger') as HTMLElement; const n0 = db().suppliers.length; await act(async () => { fireEvent.click(del); }); await flush(); const yes = document.querySelector('.modal-foot .btn-danger') as HTMLElement; await act(async () => { fireEvent.click(yes); }); await flush();
+    const r = await mount('/settings/lists?list=suppliers'); const del = r.container.querySelector('tbody .icon-btn.danger') as HTMLElement; const n0 = db().suppliers.length; await act(async () => { fireEvent.click(del); }); await flush(); const yes = document.querySelector('.modal-foot .btn-danger') as HTMLElement; await act(async () => { fireEvent.click(yes); }); await flush();
     ok(db().suppliers.length === n0 && !!document.querySelector('.toast-error'), 'used supplier protected'); cleanup();
   }
   { // backup export/import buttons
-    const r = await mount('/masters?tab=backup'); void r; dom.window.location.hash = '#/masters'; const r2 = await mount('/masters'); const tab = Array.from(r2.container.querySelectorAll('.tab')).find((t) => /Backup/.test(t.textContent || '')) as HTMLElement; await act(async () => { fireEvent.click(tab); });
+    const r2 = await mount('/settings/backup');
     ok(/Export Full Data Backup/.test(r2.container.textContent || '') && /Restore Previous Backup/.test(r2.container.textContent || ''), 'backup panel'); cleanup();
+  }
+  { // access control: a Hidden page disappears for that role, Reset restores it
+    const a = await import('../src/core/auth'); ok(a.canAccess('accountant', '/accounting/ledger'), 'accountant standard access');
+    a.setLevels('accountant', { '/accounting/ledger': 'hidden' }); ok(!a.canAccess('accountant', '/accounting/ledger') && a.canAccess('accountant', '/sales/invoices'), 'hidden page blocked');
+    a.setLevels('accountant', { '/sales/invoices': 'read' }); ok(a.levelOf('accountant', '/sales/invoices') === 'read', 'read level'); a.resetLevels('accountant'); ok(a.canAccess('accountant', '/accounting/ledger'), 'reset restores');
+    const r = await mount('/settings/access'); ok(r.container.querySelectorAll('.ac-row').length > 20 && r.container.querySelectorAll('.ac-roles button').length === 3, 'access panel rows'); cleanup();
   }
   { // sign-in, roles and the user menu
     const text = (r: any) => r.container.textContent || '';
@@ -125,8 +133,8 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
     cleanup();
     const r2 = await mount('/sales/invoices'); ok(/don't have access/.test(text(r2)), 'production blocked from sales');
     auth.logout(); auth.login('accounts', 'acct-pass-1');
-    const r3 = await mount('/masters?tab=users'); ok(/Only an Administrator/.test(text(r3)) || /don't have access/.test(text(r3)), 'accountant blocked from users');
-    const r4 = await mount('/accounts/payments'); ok(!/don't have access/.test(text(r4)), 'accountant opens payments');
+    const r3 = await mount('/settings/users'); ok(/Only an Administrator/.test(text(r3)) || /don't have access/.test(text(r3)), 'accountant blocked from users');
+    const r4 = await mount('/accounting/vouchers/cash-payment'); ok(!/don't have access/.test(text(r4)), 'accountant opens vouchers');
     auth.logout(); cleanup();
     await mount('/reports'); ok(/#\/login/.test(dom.window.location.hash), 'signed-out visit redirects to login');
     auth.login('admin', 'Admin@123');
@@ -153,4 +161,4 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
   }
   console.log(`\nUI smoke: ${pass} passed, ${fails} failed`);
   process.exit(fails ? 1 : 0);
-})().catch((e) => { console.error('CRASH', e); process.exit(2); });
+})().catch((e) => { origErr("CRASH", e); process.exit(2); });

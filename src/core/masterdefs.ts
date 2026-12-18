@@ -8,6 +8,7 @@ const partyFields = (): FieldDef[] => [
   { key: 'name', label: 'Name', required: true, placeholder: 'Full name or company name' },
   { key: 'mobile', label: 'Mobile Number', type: 'tel', placeholder: '10-digit mobile' },
   { key: 'city', label: 'City / Village' },
+  { key: 'state', label: 'State', placeholder: 'e.g. Gujarat (used for GST)' },
   { key: 'address', label: 'Address', type: 'textarea', span: 3 },
   { key: 'gstin', label: 'GST Number (optional)' },
   { key: 'remarks', label: 'Remarks', span: 2 },
@@ -35,13 +36,14 @@ export const MASTERS: Record<string, MasterDef> = {
       { key: 'categoryId', label: 'Category', type: 'select', required: true, options: (db) => db.categories.map((c) => ({ value: c.id, label: c.name })) },
       { key: 'code', label: 'Product Code (optional)' },
       { key: 'hsn', label: 'HSN Code (optional)' },
+      { key: 'defaultBagWeightKg', label: 'Default Bag Weight (KG)', type: 'number', hint: 'Optional. Overrides the global default in purchase forms.' },
       { key: 'remarks', label: 'Remarks', span: 2 },
     ],
   },
   onionTypes: {
     coll: 'products', title: 'Onion Types', singular: 'Onion Type',
     help: 'Onion types are raw onion products (for example Red Onion, White Onion). They appear in purchases and processing.',
-    fields: [{ key: 'name', label: 'Onion Type', required: true, placeholder: 'e.g. Red Onion' }, { key: 'remarks', label: 'Remarks', span: 2 }],
+    fields: [{ key: 'name', label: 'Onion Type', required: true, placeholder: 'e.g. Red Onion' }, { key: 'defaultBagWeightKg', label: 'Default Bag Weight (KG)', type: 'number', hint: 'Optional. Overrides the global default.' }, { key: 'remarks', label: 'Remarks', span: 2 }],
     filter: (r, db) => db.categories.find((c) => c.id === r.categoryId)?.kind === 'raw',
   },
   categories: {
@@ -72,5 +74,6 @@ export const MASTERS: Record<string, MasterDef> = {
     coll: 'paymentModes', title: 'Payment Modes', singular: 'Payment Mode',
     fields: [{ key: 'name', label: 'Mode Name', required: true }, { key: 'kind', label: 'Goes through', type: 'select', required: true, options: () => [{ value: 'Cash', label: 'Cash' }, { value: 'Bank', label: 'Bank' }] }],
   },
+  jobWorkTypes: { coll: 'jobWorkTypes', title: 'Job Work Types', singular: 'Job Work Type', help: 'The kinds of work you give to other companies. They appear in the Work Description dropdown on Job Work Given.', fields: [{ key: 'name', label: 'Work Type', required: true, placeholder: 'e.g. Dehydration' }] },
   expenseCategories: { coll: 'expenseCategories', title: 'Expense Types', singular: 'Expense Type', fields: [{ key: 'name', label: 'Expense Type', required: true }] },
 };

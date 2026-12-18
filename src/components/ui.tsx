@@ -56,7 +56,7 @@ export function UIHost() {
 }
 
 // ---------- modal ----------
-export function Modal({ title, children, footer, onClose, size = 'md' }: { title: ReactNode; children: ReactNode; footer?: ReactNode; onClose: () => void; size?: 'sm' | 'md' | 'lg' | 'xl' }) {
+export function Modal({ title, children, footer, onClose, size = 'md', page }: { title: ReactNode; children: ReactNode; footer?: ReactNode; onClose: () => void; size?: 'sm' | 'md' | 'lg' | 'xl'; page?: boolean }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     document.addEventListener('keydown', h);
@@ -64,9 +64,9 @@ export function Modal({ title, children, footer, onClose, size = 'md' }: { title
     return () => { document.removeEventListener('keydown', h); document.body.style.overflow = ''; };
   }, [onClose]);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className={`modal-backdrop ${page ? 'page' : ''}`} onMouseDown={(e) => !page && e.target === e.currentTarget && onClose()}>
       <div className={`modal modal-${size}`} role="dialog" aria-modal="true">
-        <div className="modal-head"><h3>{title}</h3><button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" /></button></div>
+        <div className="modal-head">{page && <button className="btn btn-ghost btn-sm" onClick={onClose}>← Back</button>}<h3>{title}</h3>{!page && <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" /></button>}</div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
       </div>
@@ -84,10 +84,10 @@ const badgeTone = (s: string): string => {
 };
 export const Badge = ({ children, tone }: { children: string; tone?: 'green' | 'orange' | 'red' | 'gray' | 'blue' }) => <span className={`badge badge-${tone || badgeTone(children)}`}>{children}</span>;
 
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
+export function PageHeader({ title, subtitle, actions, eyebrow }: { title: string; subtitle?: string; actions?: ReactNode; eyebrow?: string }) {
   return (
     <div className="page-head">
-      <div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>
+      <div>{eyebrow && <div className="eyebrow">{eyebrow}</div>}<h1>{title}</h1></div>
       {actions && <div className="page-actions">{actions}</div>}
     </div>
   );
@@ -149,10 +149,15 @@ export const FormGrid = ({ children, cols = 3 }: { children: ReactNode; cols?: 2
 export const Section = ({ title, children }: { title: string; children: ReactNode }) => <div className="form-section"><h4>{title}</h4>{children}</div>;
 
 type V = string | number;
-export const Input = ({ value, onChange, type = 'text', ...rest }: { value: V; onChange: (v: string) => void; type?: string; placeholder?: string; disabled?: boolean; min?: number | string; step?: string; autoFocus?: boolean; readOnly?: boolean }) => (
+export const Input = ({ value, onChange, type = 'text', ...rest }: { value: V; onChange: (v: string) => void; type?: string; placeholder?: string; disabled?: boolean; min?: number | string; step?: string; autoFocus?: boolean; readOnly?: boolean; onFocus?: () => void }) => (
   <input className="input" type={type} value={value} onChange={(e) => onChange(e.target.value)} onWheel={(e) => type === 'number' && (e.target as HTMLInputElement).blur()} {...rest} />
 );
-export const NumInput = (p: { value: V; onChange: (v: string) => void; placeholder?: string; disabled?: boolean; readOnly?: boolean }) => <Input type="number" min={0} step="any" placeholder="0" {...p} />;
+/** Number box: a zero clears when you click into it (so typing never gives 010), and leading zeros are dropped as you type. */
+export const NumInput = ({ value, onChange, ...p }: { value: V; onChange: (v: string) => void; placeholder?: string; disabled?: boolean; readOnly?: boolean }) => (
+  <Input type="number" min={0} step="any" placeholder="0" value={value} {...p}
+    onChange={(v) => onChange(/^0\d/.test(v) ? v.replace(/^0+(?=\d)/, '') : v)}
+    onFocus={() => { if (!p.readOnly && !p.disabled && value !== '' && Number(value) === 0) onChange(''); }} />
+);
 export const Textarea = ({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) => <textarea className="input" rows={2} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
 export interface Opt { value: string; label: string }
 export const Select = ({ value, onChange, options, placeholder = 'Select…', disabled }: { value: string; onChange: (v: string) => void; options: Opt[]; placeholder?: string; disabled?: boolean }) => (
@@ -181,15 +186,16 @@ export function FileInput({ value, onChange }: { value?: { name: string; dataUrl
 
 /** Dropdown for a master list with a quick "+" to add a new entry without leaving the form. */
 export function MasterSelect({ master, value, onChange, filter, placeholder, quickAdd, disabled, defaults }: {
-  master: Extract<CollectionName, 'suppliers' | 'customers' | 'brokers' | 'products' | 'godowns' | 'departments' | 'divisions' | 'units' | 'paymentModes' | 'jobWorkCompanies' | 'categories' | 'expenseCategories'>;
+  master: Extract<CollectionName, 'suppliers' | 'customers' | 'brokers' | 'products' | 'godowns' | 'departments' | 'divisions' | 'units' | 'paymentModes' | 'jobWorkCompanies' | 'jobWorkTypes' | 'categories' | 'expenseCategories'>;
   value: string; onChange: (v: string) => void; filter?: (r: any) => boolean; placeholder?: string; quickAdd?: boolean; disabled?: boolean; defaults?: Record<string, unknown>;
 }) {
   const db = useDB();
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const rows = (db[master] as any[]).filter(filter || (() => true)).sort((a, b) => a.name.localeCompare(b.name));
-  const labels: Record<string, string> = { suppliers: 'supplier', customers: 'customer', brokers: 'broker', products: 'product', godowns: 'godown', departments: 'department', divisions: 'division', units: 'unit', paymentModes: 'payment mode', jobWorkCompanies: 'company', categories: 'category', expenseCategories: 'expense type' };
+  const labels: Record<string, string> = { suppliers: 'supplier', customers: 'customer', brokers: 'broker', products: 'product', godowns: 'godown', departments: 'department', divisions: 'division', units: 'unit', paymentModes: 'payment mode', jobWorkCompanies: 'company', jobWorkTypes: 'work type', categories: 'category', expenseCategories: 'expense type' };
   const canAdd = quickAdd !== false && !['units', 'paymentModes', 'categories'].includes(master);
+  const selected = rows.find((r) => r.id === value);
   const create = () => {
     if (!name.trim()) return;
     const extra: Record<string, unknown> = { ...(defaults || {}) };
@@ -198,10 +204,11 @@ export function MasterSelect({ master, value, onChange, filter, placeholder, qui
     try { const r = save(master as any, { name: name.trim(), ...extra } as any); onChange(r.id); setAdding(false); setName(''); toast(`New ${labels[master]} added.`); } catch (e) { toastError(e); }
   };
   return (
+    <>
     <div className="master-select">
       <select className="input" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
         <option value="">{placeholder || `Select ${labels[master]}…`}</option>
-        {rows.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        {rows.map((r) => <option key={r.id} value={r.id}>{master === 'units' && r.toKg !== 1 ? `${r.name} (1 = ${r.toKg} KG)` : r.name}</option>)}
       </select>
       {canAdd && !disabled && <button type="button" className="icon-btn add" title={`Add new ${labels[master]}`} onClick={() => setAdding(true)}><Icon name="plus" size={16} /></button>}
       {adding && (
@@ -211,6 +218,19 @@ export function MasterSelect({ master, value, onChange, filter, placeholder, qui
         </Modal>
       )}
     </div>
+    {master === 'units' && selected && selected.toKg !== 1 && <div className="hint unit-hint">1 {selected.name} = {selected.toKg} KG</div>}
+    </>
+  );
+}
+
+/** On/off switch with a label. */
+export function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+  return (
+    <label className="toggle">
+      <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span className="toggle-track"><span className="toggle-dot" /></span>
+      <span className="toggle-text"><b>{label}</b>{hint && <small>{hint}</small>}</span>
+    </label>
   );
 }
 

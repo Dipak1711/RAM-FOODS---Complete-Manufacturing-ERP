@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Icon } from '../components/Icon';
 import { DataTable, Column } from '../components/DataTable';
-import { Badge, Field, FormGrid, Input, Modal, RowActions, Select, confirmDelete, toast } from '../components/ui';
+import { Badge, Field, FormGrid, Input, Modal, PageHeader, RowActions, Select, confirmDelete, toast } from '../components/ui';
 import { errMsg } from '../core/services';
 import { fmtDateTime } from '../core/format';
 import { PublicUser, ROLES, ROLE_OPTIONS, Role, addUser, deleteUser, setPassword, updateUser, useAuth } from '../core/auth';
@@ -28,13 +28,9 @@ export function UsersPanel() {
   const addBtn = (cls: string) => <button className={cls} onClick={() => setEditing(null)}><Icon name="plus" size={16} />Add User</button>;
   return (
     <>
-      <div className="info-box">
-        Each person signs in with their own username. Their role decides which modules they can open:
-        <ul className="role-list">{(Object.keys(ROLES) as Role[]).map((r) => <li key={r}><b>{ROLES[r].label}:</b> {ROLES[r].desc}</li>)}</ul>
-        Accounts are kept in this browser only. They are not part of data backups.
-      </div>
+      <PageHeader eyebrow="Settings" title="Users" actions={addBtn('btn btn-primary')} />
       <DataTable rows={users} columns={cols} title="Users" exportName="Users" search={false} onRowClick={(u) => setEditing(u)}
-        toolbar={addBtn('btn btn-primary btn-sm')} emptyTitle="No users yet" emptyAction={addBtn('btn btn-primary')} />
+        emptyTitle="No users yet" emptyAction={addBtn('btn btn-primary')} />
       {editing !== undefined && <UserForm user={editing || undefined} isMe={!!editing && editing.id === me?.id} onClose={() => setEditing(undefined)} />}
       {pwFor && <PasswordForm user={pwFor} onClose={() => setPwFor(null)} />}
     </>
@@ -59,7 +55,7 @@ function UserForm({ user, isMe, onClose }: { user?: PublicUser; isMe: boolean; o
     } catch (e) { setError(errMsg(e)); }
   };
   return (
-    <Modal title={user ? 'Edit User' : 'Add User'} onClose={onClose} size="md"
+    <Modal page title={user ? 'Edit User' : 'Add User'} onClose={onClose} size="md"
       footer={<><button className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-primary" onClick={save}>{user ? 'Save' : 'Add User'}</button></>}>
       {error && <div className="form-error" role="alert"><Icon name="alert" size={16} />{error}</div>}
       <FormGrid cols={2}>

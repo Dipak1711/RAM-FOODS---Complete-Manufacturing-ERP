@@ -3,32 +3,34 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Icon, Logo } from './Icon';
 import { getUiPref, setUiPref, useDB, useSettings } from '../core/store';
 import { buildLedger } from '../core/ledger';
-import { ROLES, canAccess, logout, useAuth } from '../core/auth';
+import { ROLES, canAccess, canSeeTab, levelOf, logout, useAuth } from '../core/auth';
 
 const SIDE_MIN = 200, SIDE_MAX = 420, SIDE_DEFAULT = 290;
 export interface NavItem { label: string; icon: string; path?: string; children?: { label: string; path: string }[] }
 export const NAV: NavItem[] = [
   { label: 'Dashboard', icon: 'home', path: '/' },
-  { label: 'Purchase Management', icon: 'cart', children: [{ label: 'Onion Purchase', path: '/purchase/onion' }, { label: 'Outside Purchase', path: '/purchase/outside' }, { label: 'Purchase Invoices', path: '/purchase/invoices' }] },
-  { label: 'Marketing Yard', icon: 'yard', path: '/yard' },
+  { label: 'Purchase Management', icon: 'cart', children: [{ label: 'Onion Purchase', path: '/purchase/onion' }, { label: 'Finished Goods Purchase', path: '/purchase/outside' }, { label: 'Purchase Invoices', path: '/purchase/invoices' }] },
   { label: 'Production & Processing', icon: 'factory', children: [{ label: 'Processing Batches', path: '/production/batches' }, { label: 'Production Reports', path: '/production/reports' }] },
   { label: 'Inventory Management', icon: 'box', children: [{ label: 'Stock Overview', path: '/inventory/stock' }, { label: 'Godown Management', path: '/inventory/godowns' }, { label: 'Stock Movements', path: '/inventory/movements' }, { label: 'Stock Transfer', path: '/inventory/transfer' }] },
-  { label: 'Broker Management', icon: 'users', children: [{ label: 'Brokers', path: '/brokers/list' }, { label: 'Broker Orders', path: '/brokers/orders' }, { label: 'Brokerage Ledger', path: '/brokers/ledger' }] },
+  { label: 'Broker Management', icon: 'users', children: [{ label: 'Brokers', path: '/brokers/list' }, { label: 'Brokerage Ledger', path: '/brokers/ledger' }] },
   { label: 'Sales Management', icon: 'tag', children: [{ label: 'Sales Orders', path: '/sales/orders' }, { label: 'Sales Invoices', path: '/sales/invoices' }, { label: 'Sales Returns', path: '/sales/returns' }] },
   { label: 'Job Work', icon: 'wrench', children: [{ label: 'Job Work Given', path: '/jobwork/given' }, { label: 'Job Work Received', path: '/jobwork/received' }] },
-  { label: 'Accounts & Payments', icon: 'wallet', children: [{ label: 'Receivables', path: '/accounts/receivables' }, { label: 'Payables', path: '/accounts/payables' }, { label: 'Payments', path: '/accounts/payments' }, { label: 'Expenses', path: '/accounts/expenses' }] },
+  { label: 'Accounting', icon: 'database', children: [
+    { label: 'Accounting Dashboard', path: '/accounting' }, { label: 'Account Vouchers', path: '/accounting/vouchers' }, { label: 'Accounts', path: '/accounting/accounts' },
+    { label: 'Ledger', path: '/accounting/ledger' }, { label: 'Accounting Report', path: '/accounting/report' }] },
   { label: 'Reports', icon: 'chart', path: '/reports' },
-  { label: 'Masters & Settings', icon: 'settings', path: '/masters' },
+  { label: 'Master & Settings', icon: 'settings', children: [
+    { label: 'Access Control', path: '/settings/access' }, { label: 'Drop-down Lists', path: '/settings/lists' }, { label: 'Company & Billing', path: '/settings/company' }, { label: 'Users', path: '/settings/users' }, { label: 'Backup & Data', path: '/settings/backup' }] },
 ];
 const CHILD_ICON: Record<string, string> = {
   '/purchase/onion': 'cart', '/purchase/outside': 'truck', '/purchase/invoices': 'receipt', '/production/batches': 'factory', '/production/reports': 'chart',
-  '/inventory/stock': 'box', '/inventory/godowns': 'yard', '/inventory/movements': 'swap', '/inventory/transfer': 'truck', '/brokers/list': 'users', '/brokers/orders': 'file', '/brokers/ledger': 'database',
+  '/inventory/stock': 'box', '/inventory/godowns': 'yard', '/inventory/movements': 'swap', '/inventory/transfer': 'truck', '/brokers/list': 'users', '/brokers/ledger': 'database',
   '/sales/orders': 'file', '/sales/invoices': 'receipt', '/sales/returns': 'undo', '/jobwork/given': 'wrench', '/jobwork/received': 'download',
-  '/accounts/receivables': 'wallet', '/accounts/payables': 'rupee', '/accounts/payments': 'swap', '/accounts/expenses': 'receipt',
+  '/settings/customers': 'users', '/settings/brokers': 'users', '/settings/jobWorkCompanies': 'wrench', '/settings/products': 'box', '/settings/onionTypes': 'leaf', '/settings/godowns': 'yard', '/settings/units': 'bars', '/settings/access': 'settings', '/settings/lists': 'filter', '/settings/company': 'file', '/settings/users': 'users', '/settings/backup': 'database', '/accounting': 'chart', '/accounting/vouchers': 'file', '/accounting/accounts': 'users', '/accounting/ledger': 'database', '/accounting/report': 'receipt',
 };
 const QUICK = [
-  { label: 'New Onion Purchase', to: '/purchase/onion?new=1' }, { label: 'New Outside Purchase', to: '/purchase/outside?new=1' }, { label: 'New Yard Entry', to: '/yard?new=1' },
-  { label: 'New Processing Batch', to: '/production/batches?new=1' }, { label: 'New Sales Invoice', to: '/sales/invoices?new=1' }, { label: 'Record Payment', to: '/accounts/payments?new=1' }, { label: 'Add Expense', to: '/accounts/expenses?new=1' },
+  { label: 'New Onion Purchase', to: '/purchase/onion?new=1' }, { label: 'New Finished Goods Purchase', to: '/purchase/outside?new=1' },
+  { label: 'New Processing Batch', to: '/production/batches?new=1' }, { label: 'New Sales Invoice', to: '/sales/invoices?new=1' }, { label: 'Cash Payment', to: '/accounting/vouchers/cash-payment?new=1' },
 ];
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() || '').join('') || '?';
 const titleFor = (path: string) => {
@@ -41,10 +43,10 @@ export function Layout() {
   const db = useDB();
   const { me } = useAuth();
   const role = me?.role;
-  const navItems = NAV.map((n) => (n.children ? { ...n, children: n.children.filter((c) => canAccess(role, c.path)) } : n))
+  const navItems = NAV.map((n) => (n.children ? { ...n, children: n.children.filter((c) => canAccess(role, c.path) && (!c.path.startsWith('/settings/') || canSeeTab(role, c.path.split('/')[2]))) } : n))
     .filter((n) => (n.children ? n.children.length > 0 : canAccess(role, n.path!)));
   const quickItems = QUICK.filter((q) => canAccess(role, q.to.split('?')[0]));
-  const pendingCount = db.yardEntries.filter((y) => y.qtyReceivedKg === undefined).length + db.cheques.filter((c) => c.status === 'Issued' || c.status === 'Pending').length + buildLedger(db).filter((d) => d.outstanding > 0.005).length;
+  const pendingCount = buildLedger(db).filter((d) => d.outstanding > 0.005).length;
   const trail: { label: string; to?: string }[] = [];
   for (const n of NAV) {
     if (n.path && n.path === loc.pathname && n.path !== '/') trail.push({ label: n.label });
@@ -67,8 +69,8 @@ export function Layout() {
     '/purchase/invoices': led.filter((d) => d.refType === 'purchase').length,
     '/sales/invoices': led.filter((d) => d.refType === 'sale').length,
     '/brokers/ledger': led.filter((d) => d.refType === 'brokerage').length,
-    '/accounts/receivables': led.filter((d) => d.direction === 'receivable').length,
-    '/accounts/payables': led.filter((d) => d.direction === 'payable').length,
+    '/accounting/receivable': led.filter((d) => d.direction === 'receivable').length,
+    '/accounting/payable': led.filter((d) => d.direction === 'payable').length,
     '/jobwork/given': led.filter((d) => d.refType === 'jobGiven').length,
     '/jobwork/received': led.filter((d) => d.refType === 'jobReceived').length,
     '/inventory/transfer': 0,
@@ -109,7 +111,7 @@ export function Layout() {
                   <Icon name={o ? 'down' : 'chevron'} size={16} className="sb-caret" />
                 </button>
                 {o && <div className="sb-sub">{kids.map((c, i) => (
-                  <NavLink key={c.path} to={c.path} className={({ isActive }) => `sb-item t${(gi + i) % 6} ${isActive ? 'active' : ''}`}>
+                  <NavLink key={c.path} to={c.path} end={c.path === '/accounting'} className={({ isActive }) => `sb-item t${(gi + i) % 6} ${isActive ? 'active' : ''}`}>
                     <span className="sb-ico"><Icon name={CHILD_ICON[c.path] || 'file'} size={17} /></span><span className="sb-label">{c.label}</span>{badges[c.path] > 0 && <span className="sb-badge">{badges[c.path]}</span>}
                   </NavLink>
                 ))}</div>}
@@ -125,16 +127,12 @@ export function Layout() {
           <button className="icon-btn menu-btn" onClick={() => setOpen(true)} aria-label="Menu"><Icon name="menu" /></button>
           <GlobalSearch />
           <div className="grow" />
-          {quickItems.length > 0 && <div className="quick">
-            <button className="btn btn-primary btn-sm" onClick={() => setQuick(!quick)}><Icon name="plus" size={16} />Quick Add</button>
-            {quick && <><div className="scrim transparent" onClick={() => setQuick(false)} /><div className="quick-menu">{quickItems.map((q) => <button key={q.to} onClick={() => nav(q.to)}>{q.label}</button>)}</div></>}
-          </div>}
-          {canAccess(role, '/accounts/payables') && <button className="icon-btn bell" aria-label="Notifications" onClick={() => nav('/accounts/payables')}><Icon name="bell" size={22} />{pendingCount > 0 && <i>{pendingCount > 99 ? '99+' : pendingCount}</i>}</button>}
+          {canAccess(role, '/accounting/payable') && <button className="icon-btn bell" aria-label="Notifications" onClick={() => nav('/accounting/payable')}><Icon name="bell" size={22} />{pendingCount > 0 && <i>{pendingCount > 99 ? '99+' : pendingCount}</i>}</button>}
           <div className="quick user-wrap">
             <button type="button" className="user-chip" aria-haspopup="menu" aria-expanded={userMenu} onClick={() => setUserMenu(!userMenu)}><span className="avatar">{initials(me?.name || '')}</span><span className="uc-meta"><b>{me?.name}</b><span>{role ? ROLES[role].label : ''}</span></span><Icon name="down" size={16} /></button>
             {userMenu && <><div className="scrim transparent" onClick={() => setUserMenu(false)} /><div className="quick-menu user-menu" role="menu">
               <div className="um-head"><span className="avatar">{initials(me?.name || '')}</span><div><b>{me?.name}</b><small>{role ? ROLES[role].label : ''} · @{me?.username}</small></div></div>
-              {role === 'admin' && <button role="menuitem" onClick={() => { setUserMenu(false); nav('/masters?tab=users'); }}><Icon name="users" size={16} />Manage Users &amp; Roles</button>}
+              {role === 'admin' && <button role="menuitem" onClick={() => { setUserMenu(false); nav('/settings/users'); }}><Icon name="users" size={16} />Manage Users &amp; Roles</button>}
               <button role="menuitem" onClick={signOut}><Icon name="swap" size={16} />Switch Role</button>
               <button role="menuitem" className="um-logout" onClick={signOut}><Icon name="undo" size={16} />Log Out</button>
             </div></>}
@@ -142,7 +140,7 @@ export function Layout() {
         </header>
         <main className="content">
           {trail.length > 0 && <nav className="crumbs" aria-label="Breadcrumb"><NavLink to="/" className="crumb-home"><Icon name="home" size={14} /></NavLink>{trail.map((t, i) => <span key={i} className="crumb-part"><Icon name="chevron" size={13} />{t.to && i < trail.length - 1 ? <NavLink to={t.to}>{t.label}</NavLink> : <b>{t.label}</b>}</span>)}</nav>}
-          {canAccess(role, loc.pathname) ? <Outlet /> : <NoAccess roleLabel={role ? ROLES[role].label : ''} />}
+          {canAccess(role, loc.pathname) ? <div className={levelOf(role, loc.pathname) === 'read' ? 'readonly-page' : ''}>{levelOf(role, loc.pathname) === 'read' && <div className="ro-banner"><Icon name="eye" size={16} />You have view-only access to this page.</div>}<Outlet /></div> : <NoAccess roleLabel={role ? ROLES[role].label : ''} />}
         </main>
       </div>
     </div>

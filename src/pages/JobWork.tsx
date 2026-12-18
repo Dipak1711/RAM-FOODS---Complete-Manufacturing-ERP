@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useDB, peekNumber } from '../core/store';
+import { useDB, useSettings, peekNumber } from '../core/store';
 import { DataTable, Column } from '../components/DataTable';
 import { Badge, Field, FormGrid, Input, MasterSelect, Modal, NumInput, PageHeader, ReadOnly, RowActions, Section, SummaryRow, Textarea, confirmDelete, toast, toastError } from '../components/ui';
 import { FormModal } from '../components/FormModal';
@@ -10,7 +10,7 @@ import { Icon } from '../components/Icon';
 import { addJWCompleted, addJWDelivery, deleteJWDelivery, deleteJWGiven, deleteJWGivenReceipt, deleteJWReceived, saveJWGiven, saveJWGivenReceipt, saveJWReceived } from '../core/services';
 import { buildLedger, jwGivenStatus, jwGivenTotals, jwReceivedStatus, jwReceivedTotals } from '../core/ledger';
 import { availableStock } from '../core/inventory';
-import { fmtDate, inr, nf, num, todayStr } from '../core/format';
+import { fmtDate, inr, nf, num, round2, todayStr, uid } from '../core/format';
 import { nm } from '../core/lookup';
 import { jobWorkInvoiceHtml } from '../core/docs';
 import { useOpenNew } from '../components/Layout';
@@ -20,30 +20,63 @@ const kgUnitId = (db: ReturnType<typeof useDB>) => db.units.find((u) => u.toKg =
 
 function GivenForm({ record, onClose }: { record?: JobWorkGiven; onClose: () => void }) {
   const db = useDB();
-  const [f, setF] = useState({ date: record?.date || todayStr(), companyId: record?.companyId || '', description: record?.description || '', materialIssued: record?.materialIssued || '', productId: record?.productId || '', godownId: record?.godownId || db.godowns[0]?.id || '', sentQty: (record?.sentKg ?? '') as string | number, expectedReturnDate: record?.expectedReturnDate || '', rate: (record?.rate ?? '') as string | number, remarks: record?.remarks || '' });
+  const kg = kgUnitId(db);
+  const [f, setF] = useState({ date: record?.date || todayStr(), companyId: record?.companyId || '', workTypeId: record?.workTypeId || db.jobWorkTypes.find((w) => record && w.name === record.description)?.id || '', workNote: record ? (record.workTypeId ? record.workNote || '' : db.jobWorkTypes.some((w) => w.name === record.description) ? '' : record.description) : '', materialIssued: record?.materialIssued || '', expectedReturnDate: record?.expectedReturnDate || '', rate: (record?.rate ?? '') as string | number, remarks: record?.remarks || '' });
+  const settings = useSettings();
+  type Row = { id: string; productId: string; godownId: string; qty: string | number; unitId: string; bags: string | number; bagWeight: string | number };
+  const [rows, setRows] = useState<Row[]>(() => record
+    ? (record.materials?.length ? record.materials.map((m) => ({ id: m.id, productId: m.productId, godownId: m.godownId, qty: m.qty, unitId: m.unitId, bags: m.bags ?? '', bagWeight: m.bagWeightKg ?? '' })) : [{ id: uid(), productId: record.productId, godownId: record.godownId, qty: record.sentKg, unitId: kg, bags: '', bagWeight: '' }])
+    : [{ id: uid(), productId: '', godownId: db.godowns[0]?.id || '', qty: '', unitId: kg, bags: '', bagWeight: '' }]);
   const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
-  const avail = f.productId && f.godownId ? availableStock(db, f.productId, f.godownId, record ? { refType: 'jobGiven', refId: record.id } : undefined) : null;
+  const upd = (id: string, patch: Partial<Row>) => setRows((r) => r.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  // Bags x Bag weight = Quantity (KG). Typing the quantity back-calculates the bag weight so the fields never fight.
+  const onBags = (r: Row, v: string | number) => upd(r.id, { bags: v, ...(num(v) > 0 && num(r.bagWeight) > 0 ? { qty: round2(num(v) * num(r.bagWeight)), unitId: kg } : {}) });
+  const onBagWt = (r: Row, v: string | number) => upd(r.id, { bagWeight: v, ...(num(r.bags) > 0 && num(v) > 0 ? { qty: round2(num(r.bags) * num(v)), unitId: kg } : {}) });
+  const onQty = (r: Row, v: string | number) => upd(r.id, { qty: v, ...(num(r.bags) > 0 && num(v) > 0 ? { bagWeight: round2(num(v) * (db.units.find((u) => u.id === r.unitId)?.toKg || 1) / num(r.bags)) } : {}) });
+  const onProduct = (r: Row, id: string) => { const w = db.products.find((p) => p.id === id)?.defaultBagWeightKg || settings.bag.defaultWeightKg || ''; upd(r.id, { productId: id, bagWeight: w, ...(num(r.bags) > 0 && num(w) > 0 ? { qty: round2(num(r.bags) * num(w)), unitId: kg } : {}) }); };
+  const kgOf = (r: Row) => num(r.qty) * (db.units.find((u) => u.id === r.unitId)?.toKg || 1);
+  const mainKg = rows[0] ? kgOf(rows[0]) : 0;
   return (
-    <FormModal title={record ? `Edit Job Work ${record.no}` : 'New Job Work Given'} size="lg" onClose={onClose}
-      onSubmit={() => { saveJWGiven({ id: record?.id, date: f.date, companyId: f.companyId, description: f.description, materialIssued: f.materialIssued, productId: f.productId, godownId: f.godownId, sentQty: num(f.sentQty), unitId: kgUnitId(db), expectedReturnDate: f.expectedReturnDate, rate: num(f.rate), remarks: f.remarks }); return 'Job work saved. Material issued from stock.'; }}>
+    <FormModal title={record ? `Edit Job Work ${record.no}` : 'New Job Work Given'} size="xl" onClose={onClose}
+      onSubmit={() => { saveJWGiven({ id: record?.id, date: f.date, companyId: f.companyId, workTypeId: f.workTypeId, workNote: f.workNote, materialIssued: f.materialIssued, materials: rows.map((r) => ({ id: r.id, productId: r.productId, godownId: r.godownId, qty: num(r.qty), unitId: r.unitId, bags: num(r.bags), bagWeightKg: num(r.bagWeight) })), expectedReturnDate: f.expectedReturnDate, rate: num(f.rate), remarks: f.remarks }); return 'Job work saved. Material issued from stock.'; }}>
       <Section title="Work details">
         <FormGrid cols={3}>
           <Field label="Job Work No."><ReadOnly>{record?.no || peekNumber('jobGiven')}</ReadOnly></Field>
           <Field label="Date" required><Input type="date" value={f.date} onChange={set('date')} /></Field>
           <Field label="Company Name" required><MasterSelect master="jobWorkCompanies" value={f.companyId} onChange={set('companyId')} /></Field>
-          <Field label="Work Description" required span={2}><Input value={f.description} onChange={set('description')} placeholder="e.g. Dehydration of onion flakes" /></Field>
+          <Field label="Work Description" required span={2}><MasterSelect master="jobWorkTypes" value={f.workTypeId} onChange={set('workTypeId')} placeholder="Select work type" /></Field>
           <Field label="Expected Return Date"><Input type="date" value={f.expectedReturnDate} onChange={set('expectedReturnDate')} /></Field>
+          <Field label="More details (optional)" span={3}><Input value={f.workNote} onChange={set('workNote')} placeholder="e.g. Dehydration of onion flakes, 10% moisture" /></Field>
         </FormGrid>
       </Section>
-      <Section title="Material issued">
+      <Section title="Material issued (add every item you send)">
+        <div className="lines">
+          <table><thead><tr><th style={{ width: '26%' }}>Product / Material</th><th style={{ width: '19%' }}>Sending Godown</th><th style={{ width: 80 }}>Bags</th><th style={{ width: 100 }}>Bag Wt (KG)</th><th>Quantity</th><th style={{ width: 130 }}>Unit</th><th /></tr></thead>
+            <tbody>{rows.map((r, i) => {
+              const av = r.productId && r.godownId ? availableStock(db, r.productId, r.godownId, record ? { refType: 'jobGiven', refId: record.id } : undefined) : null;
+              const short = av !== null && kgOf(r) > av + 0.0005;
+              return (
+                <tr key={r.id}>
+                  <td><MasterSelect master="products" value={r.productId} onChange={(v) => onProduct(r, v)} placeholder={i === 0 ? 'Material to be processed' : 'Select material'} defaults={{ categoryId: db.categories[0]?.id }} />{i === 0 && <small className="hint">Main material: its quantity comes back after processing</small>}</td>
+                  <td><MasterSelect master="godowns" value={r.godownId} onChange={(v) => upd(r.id, { godownId: v })} /></td>
+                  <td><NumInput value={r.bags} onChange={(v) => onBags(r, v)} /></td>
+                  <td><NumInput value={r.bagWeight} onChange={(v) => onBagWt(r, v)} /></td>
+                  <td><NumInput value={r.qty} onChange={(v) => onQty(r, v)} />{av !== null && <small className={short ? 'err' : 'hint'}>{short ? `Only ${nf(av, 2)} in stock` : `In stock: ${nf(av, 2)}`}</small>}</td>
+                  <td><select className="input" value={r.unitId} onChange={(e) => upd(r.id, { unitId: e.target.value })}>{db.units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></td>
+                  <td><button className="icon-btn danger" disabled={rows.length === 1} onClick={() => setRows((x) => x.filter((y) => y.id !== r.id))} title="Remove row"><Icon name="trash" size={16} /></button></td>
+                </tr>
+              );
+            })}</tbody></table>
+          <div className="foot"><button className="btn btn-outline btn-sm" onClick={() => setRows((x) => [...x, { id: uid(), productId: '', godownId: x[x.length - 1]?.godownId || db.godowns[0]?.id || '', qty: '', unitId: kg, bags: '', bagWeight: '' }])}><Icon name="plus" size={15} />Add Material</button>
+            <span>{rows.length} item(s) issued</span></div>
+        </div>
+      </Section>
+      <Section title="Charges & notes">
         <FormGrid cols={3}>
-          <Field label="Product" required><MasterSelect master="products" value={f.productId} onChange={set('productId')} defaults={{ categoryId: db.categories[0]?.id }} /></Field>
-          <Field label="Sending Godown" required><MasterSelect master="godowns" value={f.godownId} onChange={set('godownId')} /></Field>
-          <Field label="Quantity Sent (KG)" required hint={avail !== null ? `In stock: ${nf(avail, 3)} KG` : undefined}><NumInput value={f.sentQty} onChange={set('sentQty')} /></Field>
-          <Field label="Material Issued (notes)" span={2}><Input value={f.materialIssued} onChange={set('materialIssued')} placeholder="Bags, packing, other material given" /></Field>
-          <Field label="Job Charge Rate (₹ / KG)"><NumInput value={f.rate} onChange={set('rate')} /></Field>
-          <Field label="Expected Total Charges"><ReadOnly strong>{inr(num(f.sentQty) * num(f.rate))}</ReadOnly></Field>
-          <Field label="Remarks" span={2}><Textarea value={f.remarks} onChange={set('remarks')} /></Field>
+          <Field label="Job Charge Rate (₹ / KG of main material)"><NumInput value={f.rate} onChange={set('rate')} /></Field>
+          <Field label="Expected Total Charges"><ReadOnly strong>{inr(mainKg * num(f.rate))}</ReadOnly></Field>
+          <Field label="Other notes on material"><Input value={f.materialIssued} onChange={set('materialIssued')} placeholder="Optional" /></Field>
+          <Field label="Remarks" span={3}><Textarea value={f.remarks} onChange={set('remarks')} /></Field>
         </FormGrid>
       </Section>
     </FormModal>
@@ -104,7 +137,8 @@ export function JobWorkGivenPage() {
         <Modal title={`Job Work ${v.no}`} size="lg" onClose={() => setView(null)} footer={<><button className="btn btn-ghost" onClick={() => setView(null)}>Close</button>{vd && vd.outstanding > 0.005 && <button className="btn btn-orange" onClick={() => setPay(vd.key)}>Pay Charges</button>}{jwGivenTotals(v).pending > 0.0005 && <button className="btn btn-primary" onClick={() => setRecv(v)}>Receive Material</button>}</>}>
           <div className="detail-grid"><div><span>Company</span><b>{nm(db.jobWorkCompanies, v.companyId)}</b></div><div><span>Date</span><b>{fmtDate(v.date)}</b></div><div><span>Status</span><Badge>{jwGivenStatus(v)}</Badge></div>
             <div><span>Work</span><b>{v.description}</b></div><div><span>Sent from</span><b>{nm(db.godowns, v.godownId)}</b></div><div><span>Expected return</span><b>{fmtDate(v.expectedReturnDate)}</b></div>
-            <div><span>Product sent</span><b>{nm(db.products, v.productId)} · {nf(v.sentKg, 3)} KG</b></div><div><span>Material issued</span><b>{v.materialIssued || '—'}</b></div><div><span>Rate</span><b>{inr(v.rate)} / KG</b></div></div>
+            <div><span>Main material sent</span><b>{nm(db.products, v.productId)} · {nf(v.sentKg, 3)} KG</b></div><div><span>Notes</span><b>{v.materialIssued || '—'}</b></div><div><span>Rate</span><b>{inr(v.rate)} / KG</b></div></div>
+          {(v.materials?.length || 0) > 1 && <><h4 style={{ margin: '12px 0 6px' }}>Material issued</h4><table className="table"><thead><tr><th>Product</th><th>Godown</th><th className="t-right">Quantity</th></tr></thead><tbody>{v.materials!.map((m) => <tr key={m.id}><td>{nm(db.products, m.productId)}</td><td>{nm(db.godowns, m.godownId)}</td><td className="t-right">{nf(m.qty, 3)} {nm(db.units, m.unitId)}{m.bags ? ` (${nf(m.bags, 0)} bags × ${nf(m.bagWeightKg || 0, 2)} KG)` : ''}</td></tr>)}</tbody></table></>}
           <SummaryRow items={[{ label: 'Received', value: `${nf(jwGivenTotals(v).received, 3)} KG` }, { label: 'Rejected', value: `${nf(jwGivenTotals(v).rejected, 3)} KG`, tone: 'red' }, { label: 'Pending', value: `${nf(jwGivenTotals(v).pending, 3)} KG`, tone: 'orange' }, { label: 'Charges', value: inr(jwGivenTotals(v).charges), tone: 'blue' }, { label: 'Paid', value: inr(vd?.paid || 0) }]} />
           <h4 style={{ margin: '4px 0 6px' }}>Material received back</h4>
           {v.receipts.length ? <table className="table"><thead><tr><th>Date</th><th>Product</th><th>Godown</th><th className="t-right">Received</th><th className="t-right">Rejected</th><th /></tr></thead><tbody>{v.receipts.map((r) => <tr key={r.id}><td>{fmtDate(r.date)}</td><td>{nm(db.products, r.productId)}</td><td>{nm(db.godowns, r.godownId)}</td><td className="t-right">{nf(r.qtyKg, 3)} KG</td><td className="t-right">{nf(r.rejectedKg, 3)} KG</td><td><RowActions onDelete={() => confirmDelete('this receipt', () => deleteJWGivenReceipt(v.id, r.id))} /></td></tr>)}</tbody></table> : <p className="muted">Nothing received yet.</p>}

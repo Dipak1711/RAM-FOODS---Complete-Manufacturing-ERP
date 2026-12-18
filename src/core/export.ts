@@ -1,4 +1,5 @@
 import { getSettings } from './store';
+import { buildXlsx } from './xlsx';
 
 export const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -52,12 +53,9 @@ export function reportHtml(title: string, subtitle: string, cols: ExportCol[], r
   <div class="foot">Generated on ${new Date().toLocaleString('en-IN')} · ${esc(getSettings().company.name)}</div>`);
 }
 
-/** Excel-compatible file (opens directly in Excel / Google Sheets / Numbers). */
+/** Real Excel workbook (.xlsx): opens in Excel, Google Sheets and Numbers without any format warning. */
 export function exportExcel(filename: string, title: string, cols: ExportCol[], rows: (string | number)[][], totals?: (string | number)[]) {
-  const th = cols.map((c) => `<th style="background:#14532d;color:#fff">${esc(c.header)}</th>`).join('');
-  const cell = (v: string | number) => (typeof v === 'number' ? `<td x:num="${v}" style="mso-number-format:'0.00'">${v}</td>` : `<td style="mso-number-format:'\\@'">${esc(v)}</td>`);
-  const tr = rows.map((r) => `<tr>${r.map(cell).join('')}</tr>`).join('');
-  const tf = totals ? `<tr style="font-weight:bold">${totals.map(cell).join('')}</tr>` : '';
-  const html = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head><body><table border="1"><tr><td colspan="${cols.length}" style="font-size:16px;font-weight:bold">${esc(getSettings().company.name)} – ${esc(title)}</td></tr><tr>${th}</tr>${tr}${tf}</table></body></html>`;
-  downloadFile(filename.replace(/\.(xls|xlsx|csv)$/i, '') + '.xls', '\ufeff' + html, 'application/vnd.ms-excel');
+  const heading = `${getSettings().company.name} – ${title}`;
+  const bytes = buildXlsx(title, heading, cols.map((c) => c.header), rows, totals);
+  downloadFile(filename.replace(/\.(xls|xlsx|csv)$/i, '') + '.xlsx', bytes as BlobPart, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }

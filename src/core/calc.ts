@@ -11,25 +11,29 @@ export function brokerageAmount(type: CommissionType | undefined, rate: number, 
   return round2(r);
 }
 
-export function purchaseTotals(p: { qtyKg: number; rate: number; transport: number; otherExpenses: number; brokerageAmount?: number }) {
+export const commissionOf = (basic: number, pct: number) => round2((num(basic) * num(pct)) / 100);
+
+export function purchaseTotals(p: { qtyKg: number; rate: number; transport: number; otherExpenses: number; labour?: number; commissionPct?: number; brokerageAmount?: number }) {
   const basic = round2(num(p.qtyKg) * num(p.rate));
-  const total = round2(basic + num(p.transport) + num(p.otherExpenses));
+  const commission = commissionOf(basic, num(p.commissionPct));
+  const total = round2(basic + num(p.transport) + num(p.otherExpenses) + num(p.labour) + commission);
   const finalCost = round2(total + num(p.brokerageAmount));
-  return { basic, total, finalCost };
+  return { basic, commission, total, finalCost };
 }
 
 export const yieldPct = (out: number, input: number) => (input > 0 ? round2((out / input) * 100) : 0);
 
-export function batchSummary(b: Pick<Batch, 'inputKg' | 'outputs' | 'labour' | 'processingExpenses' | 'otherExpenses'>, wasteIds: Set<string>, rawRate = 0) {
+export function batchSummary(b: Pick<Batch, 'inputKg' | 'outputs' | 'labour' | 'processingExpenses' | 'otherExpenses'> & Partial<Pick<Batch, 'fuelCost' | 'electricityCost' | 'maintenanceCost'>>, wasteIds: Set<string>, rawRate = 0) {
   const totalOutput = round3(b.outputs.reduce((s, o) => s + num(o.qtyKg), 0));
   const waste = round3(b.outputs.filter((o) => wasteIds.has(o.productId)).reduce((s, o) => s + num(o.qtyKg), 0));
   const good = round3(totalOutput - waste);
-  const expenses = round2(num(b.labour) + num(b.processingExpenses) + num(b.otherExpenses));
+  const expenses = round2(num(b.labour) + num(b.processingExpenses) + num(b.otherExpenses) + num(b.fuelCost) + num(b.electricityCost) + num(b.maintenanceCost));
   const rawCost = round2(num(b.inputKg) * rawRate);
   const totalCost = round2(rawCost + expenses);
   return {
     totalOutput, waste, good, expenses, rawCost, totalCost,
-    difference: round3(num(b.inputKg) - totalOutput),
+    difference: round3(num(b.inputKg) - totalOutput), // moisture / process loss
+    recovery: yieldPct(totalOutput, b.inputKg),
     costPerKg: good > 0 ? round2(totalCost / good) : 0,
     expensePerKg: b.inputKg > 0 ? round2(expenses / b.inputKg) : 0,
     goodYield: yieldPct(good, b.inputKg),

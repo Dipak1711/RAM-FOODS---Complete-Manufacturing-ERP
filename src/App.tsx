@@ -5,13 +5,12 @@ import { UIHost, toast } from './components/ui';
 import { onStorageError, storageIssues } from './core/store';
 import Dashboard from './pages/Dashboard';
 import Purchases from './pages/Purchases';
-import Yard from './pages/Yard';
 import { Batches, ProductionReports } from './pages/Production';
 import { Godowns, Movements, StockOverview, Transfers } from './pages/Inventory';
-import { BrokerList, BrokerOrders, BrokerageLedger } from './pages/Brokers';
+import { BrokerList, BrokerageLedger } from './pages/Brokers';
 import { SalesInvoices, SalesOrders, SalesReturns } from './pages/Sales';
 import { JobWorkGivenPage, JobWorkReceivedPage } from './pages/JobWork';
-import { Expenses, Outstanding, Payments } from './pages/Accounts';
+import { AccountEditor, AccountingDashboard, AccountsPage, BalanceList, BalanceSheet, CashBook, DayBook, LedgerPage, ProfitLoss, ReportHub, VoucherHub, VoucherPage } from './pages/Accounting';
 import Reports from './pages/Reports';
 import Masters from './pages/Masters';
 import Login from './pages/Login';
@@ -40,7 +39,6 @@ export default function App() {
           <Route path="purchase/onion" element={<Purchases mode="own" />} />
           <Route path="purchase/outside" element={<Purchases mode="outside" />} />
           <Route path="purchase/invoices" element={<Purchases mode="all" />} />
-          <Route path="yard" element={<Yard />} />
           <Route path="production/batches" element={<Batches />} />
           <Route path="production/reports" element={<ProductionReports />} />
           <Route path="inventory/stock" element={<StockOverview />} />
@@ -48,19 +46,31 @@ export default function App() {
           <Route path="inventory/movements" element={<Movements />} />
           <Route path="inventory/transfer" element={<Transfers />} />
           <Route path="brokers/list" element={<BrokerList />} />
-          <Route path="brokers/orders" element={<BrokerOrders />} />
           <Route path="brokers/ledger" element={<BrokerageLedger />} />
           <Route path="sales/orders" element={<SalesOrders />} />
           <Route path="sales/invoices" element={<SalesInvoices />} />
           <Route path="sales/returns" element={<SalesReturns />} />
           <Route path="jobwork/given" element={<JobWorkGivenPage />} />
           <Route path="jobwork/received" element={<JobWorkReceivedPage />} />
-          <Route path="accounts/receivables" element={<Outstanding direction="receivable" />} />
-          <Route path="accounts/payables" element={<Outstanding direction="payable" />} />
-          <Route path="accounts/payments" element={<Payments />} />
-          <Route path="accounts/expenses" element={<Expenses />} />
+          <Route path="accounting" element={<AccountingDashboard />} />
+          <Route path="accounting/vouchers" element={<VoucherHub />} />
+          <Route path="accounting/vouchers/:slug" element={<VoucherPage />} />
+          <Route path="accounting/vouchers/:slug/:id" element={<VoucherPage />} />
+          <Route path="accounting/accounts/:id" element={<AccountEditor />} />
+          <Route path="accounting/accounts" element={<AccountsPage />} />
+          <Route path="accounting/ledger" element={<LedgerPage />} />
+          <Route path="accounting/report" element={<ReportHub />} />
+          <Route path="accounting/day-book" element={<DayBook />} />
+          <Route path="accounting/cash-book" element={<CashBook kind="cash" />} />
+          <Route path="accounting/bank-book" element={<CashBook kind="bank" />} />
+          <Route path="accounting/receivable" element={<BalanceList side="receivable" />} />
+          <Route path="accounting/payable" element={<BalanceList side="payable" />} />
+          <Route path="accounting/balance-sheet" element={<BalanceSheet />} />
+          <Route path="accounting/profit-loss" element={<ProfitLoss />} />
           <Route path="reports" element={<Reports />} />
-          <Route path="masters" element={<Masters />} />
+          <Route path="settings/:id" element={<Masters />} />
+          <Route path="masters" element={<Navigate to="/settings/lists" replace />} />
+          <Route path="accounts/*" element={<Navigate to="/accounting" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

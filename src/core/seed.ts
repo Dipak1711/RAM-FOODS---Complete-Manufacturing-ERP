@@ -9,11 +9,13 @@ export const defaultSettings = (): Settings => ({
     mobile: '', email: '', gstin: '', pan: '', bankDetails: '',
   },
   gst: { enabled: true, defaultMode: 'none', defaultRate: 0 },
+  bag: { defaultWeightKg: 50 },
   invoice: {
     prefixes: {
-      purchase: 'PUR', yard: 'YRD', batch: 'BAT', transfer: 'TRF', brokerOrder: 'BRO', brokerage: 'BRK',
+      purchase: 'PUR', onionPurchase: 'ONP', fgPurchase: 'FGP', batch: 'BAT', transfer: 'TRF', brokerage: 'BRK',
       salesOrder: 'SO', invoice: 'INV', salesReturn: 'SR', jobGiven: 'JWG', jobReceived: 'JWR',
       payment: 'PAY', receipt: 'RCT', expense: 'EXP', cheque: 'CHQ',
+      bankReceipt: 'BR', bankPayment: 'BP', cashReceipt: 'CR', cashPayment: 'CP', contra: 'CT', journal: 'JV',
     },
     terms: 'Goods once sold will not be taken back. Subject to local jurisdiction.',
     footer: 'Thank you for doing business with RAM FOODS.',
@@ -34,6 +36,8 @@ export function seedMasters(): Partial<DB> {
   const products: Product[] = [
     { ...base(), name: 'Red Onion', categoryId: c('raw') },
     { ...base(), name: 'White Onion', categoryId: c('raw') },
+    { ...base(), name: 'Pink Onion', categoryId: c('raw') },
+    { ...base(), name: 'Garlic', categoryId: c('raw') },
     { ...base(), name: 'Main Product', categoryId: c('main') },
     { ...base(), name: 'Flex', categoryId: c('flex') },
     { ...base(), name: 'Other Product', categoryId: c('other') },
@@ -49,6 +53,8 @@ export function seedMasters(): Partial<DB> {
     { ...base(), name: 'KG', toKg: 1 },
     { ...base(), name: 'Ton', toKg: 1000 },
     { ...base(), name: 'Quintal', toKg: 100 },
+    { ...base(), name: 'Maan', toKg: 20 },
+    { ...base(), name: 'Number', toKg: 1 },
   ];
   const modes: PaymentMode[] = [
     { ...base(), name: 'Cash', kind: 'Cash' },
@@ -60,6 +66,7 @@ export function seedMasters(): Partial<DB> {
     categories: cats, products, godowns, units, paymentModes: modes,
     departments: ['Sorting', 'Peeling', 'Cutting', 'Drying', 'Packing'].map(named),
     divisions: ['Division A', 'Division B'].map(named),
+    jobWorkTypes: ['Dehydration', 'Packing', 'Grinding / Powder Making', 'Sorting & Grading', 'Peeling & Cutting', 'Other'].map(named),
     expenseCategories: ['Salary & Wages', 'Electricity', 'Rent', 'Fuel', 'Maintenance', 'Transport', 'Office', 'Other'].map(named),
   };
 }

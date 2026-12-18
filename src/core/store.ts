@@ -8,9 +8,9 @@ import { SAMPLE_COMPANY, SAMPLE_ENTRY_IDS, SAMPLE_GODOWN_DETAILS, SAMPLE_PARTY_I
 const PREFIX = 'ramfoods:v1:';
 export const COLLECTIONS: CollectionName[] = [
   'suppliers', 'customers', 'jobWorkCompanies', 'brokers', 'categories', 'products', 'godowns', 'departments', 'divisions',
-  'units', 'paymentModes', 'expenseCategories', 'purchases', 'yardEntries', 'cheques', 'batches', 'stockMovements',
+  'units', 'paymentModes', 'expenseCategories', 'jobWorkTypes', 'purchases', 'yardEntries', 'cheques', 'batches', 'stockMovements',
   'stockTransfers', 'brokerOrders', 'brokerage', 'salesOrders', 'salesInvoices', 'salesReturns', 'jobWorkGiven',
-  'jobWorkReceived', 'payments', 'expenses',
+  'jobWorkReceived', 'payments', 'expenses', 'ledgerAccounts', 'vouchers',
 ];
 
 export class AppError extends Error {}
@@ -72,6 +72,7 @@ function mergeSettings(s: Partial<Settings> | null): Settings {
     ...d, ...s,
     company: { ...d.company, ...(s.company || {}) },
     gst: { ...d.gst, ...(s.gst || {}) },
+    bag: { ...d.bag, ...(s.bag || {}) },
     invoice: { ...d.invoice, ...(s.invoice || {}), prefixes: { ...d.invoice.prefixes, ...(s.invoice?.prefixes || {}) } },
     counters: { ...(s.counters || {}) },
   };
@@ -87,6 +88,39 @@ function load() {
     COLLECTIONS.forEach((c) => writeRaw(c, JSON.stringify((db as any)[c])));
     writeRaw('settings', JSON.stringify(settings));
     writeRaw('__seeded', '1');
+  }
+  // Maan (1 Maan = 20 KG) was added later: give it to existing data once, so a user who deletes it does not get it back.
+  if (readRaw('__seeded') && !readRaw('__unit_maan')) {
+    if (!db.units.some((u) => u.name.trim().toLowerCase() === 'maan')) {
+      db.units = [...db.units, { id: uid(), createdAt: nowIso(), updatedAt: nowIso(), name: 'Maan', toKg: 20 }];
+      writeRaw('units', JSON.stringify(db.units));
+    }
+    writeRaw('__unit_maan', '1');
+  }
+  // Pink Onion and Garlic were added later: give them to existing data once (editable or deletable afterwards in Masters).
+  if (readRaw('__seeded') && !readRaw('__prod_pink_garlic')) {
+    const raw = db.categories.find((c) => c.kind === 'raw');
+    if (raw) {
+      const add = ['Pink Onion', 'Garlic'].filter((n) => !db.products.some((p) => p.name.trim().toLowerCase() === n.toLowerCase()));
+      if (add.length) { db.products = [...db.products, ...add.map((name) => ({ id: uid(), createdAt: nowIso(), updatedAt: nowIso(), name, categoryId: raw.id }))]; writeRaw('products', JSON.stringify(db.products)); }
+    }
+    writeRaw('__prod_pink_garlic', '1');
+  }
+  // Job work types (dropdown for "Work Description") were added later: give the starter list to existing data once.
+  if (readRaw('__seeded') && !readRaw('__jw_types')) {
+    if (!db.jobWorkTypes.length) {
+      db.jobWorkTypes = ['Dehydration', 'Packing', 'Grinding / Powder Making', 'Sorting & Grading', 'Peeling & Cutting', 'Other'].map((name) => ({ id: uid(), createdAt: nowIso(), updatedAt: nowIso(), name }));
+      writeRaw('jobWorkTypes', JSON.stringify(db.jobWorkTypes));
+    }
+    writeRaw('__jw_types', '1');
+  }
+  // "Number" (count of items such as bags or packing) was added later: give it to existing data once.
+  if (readRaw('__seeded') && !readRaw('__unit_number')) {
+    if (!db.units.some((u) => u.name.trim().toLowerCase() === 'number')) {
+      db.units = [...db.units, { id: uid(), createdAt: nowIso(), updatedAt: nowIso(), name: 'Number', toKg: 1 }];
+      writeRaw('units', JSON.stringify(db.units));
+    }
+    writeRaw('__unit_number', '1');
   }
   db = { ...db };
 }

@@ -28,11 +28,6 @@ const REPORTS: Def[] = [
       .map((p) => [p.no, fmtDate(p.date), nm(db.suppliers, p.supplierId), nm(db.products, p.productId), round3(p.qtyKg), p.rate, p.total, p.brokerageAmount, p.finalCost, l.get(p.id)?.paid || 0, Math.max(0, l.get(p.id)?.outstanding || 0)] as Cell[]);
     return mk([{ header: 'Purchase No.' }, { header: 'Date' }, { header: 'Supplier' }, { header: 'Product' }, N('Qty (KG)'), N('Rate'), N('Supplier Amount'), N('Brokerage'), N('Final Cost'), N('Paid'), N('Balance')], rows, [4, 6, 7, 8, 9, 10]);
   } },
-  { id: 'yard', title: 'Marketing Yard Report', use: ['date', 'product', 'party'], build: (db, f) => {
-    const rows = db.yardEntries.filter((y) => inRange(y.date, f) && (!f.product || y.productId === f.product) && (!f.party || y.supplierId === f.party)).sort((a, b) => a.date.localeCompare(b.date))
-      .map((y) => { const c = db.cheques.find((x) => x.id === y.chequeId); return [y.no, fmtDate(y.date), nm(db.suppliers, y.supplierId), y.yardName, y.vehicleNo || '', round3(y.qtySentKg), y.qtyReceivedKg === undefined ? 'Pending' : round3(y.qtyReceivedKg), y.qtyReceivedKg === undefined ? 0 : round3(y.qtySentKg - y.qtyReceivedKg), c ? `${c.chequeNo} (${c.status})` : '', c?.amount || 0] as Cell[]; });
-    return mk([{ header: 'Entry No.' }, { header: 'Date' }, { header: 'Supplier' }, { header: 'Yard' }, { header: 'Vehicle' }, N('Sent KG'), N('Received KG'), N('Difference KG'), { header: 'Cheque' }, N('Cheque Amount')], rows, [5, 7, 9]);
-  } },
   { id: 'processing', title: 'Onion Processing Report', use: ['date', 'product', 'godown'], build: (db, f) => {
     const rows = db.batches.filter((b) => inRange(b.date, f) && (!f.product || b.rawProductId === f.product) && (!f.godown || b.godownId === f.godown)).sort((a, b) => a.date.localeCompare(b.date))
       .map((b) => { const s = batchStats(db, b); return [b.no, fmtDate(b.date), nm(db.products, b.rawProductId), nm(db.departments, b.departmentId), nm(db.divisions, b.divisionId), round3(b.inputKg), s.totalOutput, s.difference, s.expenses, s.costPerKg, b.status] as Cell[]; });
@@ -62,8 +57,8 @@ const REPORTS: Def[] = [
   { id: 'broker', title: 'Broker Commission Report', use: ['date', 'party'], build: (db, f) => {
     const l = new Map(buildLedger(db).filter((d) => d.refType === 'brokerage').map((d) => [d.refId, d]));
     const rows = db.brokerage.filter((b) => inRange(b.date, f) && (!f.party || b.brokerId === f.party)).sort((a, b) => a.date.localeCompare(b.date))
-      .map((b) => [b.no, fmtDate(b.date), nm(db.brokers, b.brokerId), db.purchases.find((p) => p.id === b.purchaseId)?.no || '', round3(b.qtyKg), b.basicAmount, b.type === 'percent' ? `${b.rate}%` : b.type === 'perKg' ? `₹${b.rate}/KG` : 'Fixed', b.amount, l.get(b.id)?.paid || 0, Math.max(0, l.get(b.id)?.outstanding || 0)] as Cell[]);
-    return mk([{ header: 'No.' }, { header: 'Date' }, { header: 'Broker' }, { header: 'Purchase' }, N('Qty KG'), N('Purchase Value'), { header: 'Rate' }, N('Commission'), N('Paid'), N('Pending')], rows, [4, 5, 7, 8, 9]);
+      .map((b) => [b.no, fmtDate(b.date), nm(db.brokers, b.brokerId), db.purchases.find((p) => p.id === b.purchaseId)?.no || db.salesInvoices.find((x) => x.id === b.saleId)?.no || '', round3(b.qtyKg), b.basicAmount, b.type === 'percent' ? `${b.rate}%` : b.type === 'perKg' ? `₹${b.rate}/KG` : 'Fixed', b.amount, l.get(b.id)?.paid || 0, Math.max(0, l.get(b.id)?.outstanding || 0)] as Cell[]);
+    return mk([{ header: 'No.' }, { header: 'Date' }, { header: 'Broker' }, { header: 'Purchase / Sale' }, N('Qty KG'), N('Deal Value'), { header: 'Rate' }, N('Commission'), N('Paid'), N('Pending')], rows, [4, 5, 7, 8, 9]);
   } },
   { id: 'sales', title: 'Sales Report', use: ['date', 'product', 'party', 'godown'], build: (db, f) => {
     const rows: Cell[][] = [];

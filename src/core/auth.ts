@@ -14,23 +14,46 @@ export type PublicUser = Omit<AppUser, 'salt' | 'hash'>;
 
 export const ROLES: Record<Role, { label: string; desc: string; areas: string[] }> = {
   admin: { label: 'Administrator', desc: 'Everything, including users, company settings and backups.', areas: ['*'] },
-  manager: { label: 'Manager', desc: 'All modules and master lists. Not users, company settings or backups.', areas: ['/', '/purchase', '/yard', '/production', '/inventory', '/brokers', '/sales', '/jobwork', '/accounts', '/reports', '/masters'] },
-  accountant: { label: 'Accountant', desc: 'Purchases, brokers, sales, accounts and reports.', areas: ['/', '/purchase', '/brokers', '/sales', '/accounts', '/reports'] },
-  production: { label: 'Production / Store', desc: 'Marketing yard, processing, inventory and job work.', areas: ['/', '/yard', '/production', '/inventory', '/jobwork'] },
+  manager: { label: 'Manager', desc: 'All modules and master lists. Not users, company settings or backups.', areas: ['/', '/purchase', '/production', '/inventory', '/brokers', '/sales', '/jobwork', '/accounts', '/accounting', '/reports', '/masters', '/settings'] },
+  accountant: { label: 'Accountant', desc: 'Purchases, brokers, sales, accounts and reports.', areas: ['/', '/purchase', '/brokers', '/sales', '/accounts', '/accounting', '/reports'] },
+  production: { label: 'Production / Store', desc: 'Processing, inventory and job work.', areas: ['/', '/production', '/inventory', '/jobwork'] },
 };
 export const ROLE_OPTIONS = (Object.keys(ROLES) as Role[]).map((r) => ({ value: r, label: ROLES[r].label }));
 
 /** Masters & Settings tabs only an administrator may open. */
-export const ADMIN_TABS = ['company', 'gst', 'backup', 'users'];
+export const ADMIN_TABS = ['company', 'gst', 'backup', 'users', 'access'];
 
-export function canAccess(role: Role | undefined, path: string): boolean {
-  if (!role) return false;
+/** Per-role, per-page access set in Access Control. Pages not listed fall back to the role's standard access. */
+export type Level = 'hidden' | 'read' | 'write';
+let access: Record<string, Record<string, Level>> = {};
+const areaAllows = (role: Role, path: string): boolean => {
   const areas = ROLES[role].areas;
   if (areas.includes('*')) return true;
   if (path === '/' || path === '') return areas.includes('/');
   return areas.some((a) => a !== '/' && (path === a || path.startsWith(a + '/')));
+};
+/** The standard level for a page (what "Reset to standard" restores). */
+export function standardLevel(role: Role, path: string): Level {
+  if (role === 'admin') return 'write';
+  if (path.startsWith('/settings/') && ADMIN_TABS.includes(path.split('/')[2])) return 'hidden';
+  return areaAllows(role, path) ? 'write' : 'hidden';
 }
-export const canSeeTab = (role: Role | undefined, tab: string) => !!role && (role === 'admin' || !ADMIN_TABS.includes(tab));
+/** The page key an override applies to: the longest saved page path that is a prefix of this path. */
+function overrideFor(role: Role, path: string): Level | undefined {
+  const m = access[role]; if (!m) return undefined;
+  if (m[path]) return m[path];
+  let best = '';
+  for (const k of Object.keys(m)) if (k !== '/' && path.startsWith(k + '/') && k.length > best.length) best = k;
+  return best ? m[best] : undefined;
+}
+export function levelOf(role: Role | undefined, path: string): Level {
+  if (!role) return 'hidden';
+  if (role === 'admin') return 'write';
+  return overrideFor(role, path) ?? standardLevel(role, path);
+}
+export const canAccess = (role: Role | undefined, path: string): boolean => levelOf(role, path) !== 'hidden';
+export const canSeeTab = (role: Role | undefined, tab: string) => !!role && levelOf(role, '/settings/' + tab) !== 'hidden';
+export const getAccess = () => access;
 
 // ---------- password hashing (salted, stretched SHA-256; works on plain http too) ----------
 const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
@@ -83,12 +106,13 @@ const sameText = (a: string, b: string) => { if (a.length !== b.length) return f
 const listeners = new Set<() => void>();
 let users: AppUser[] = [];
 let sessionId: string | null = null;
-let snapshot: { users: PublicUser[]; me: PublicUser | null } = { users: [], me: null };
+let snapshot: { users: PublicUser[]; me: PublicUser | null; access: typeof access } = { users: [], me: null, access: {} };
 const strip = ({ salt: _s, hash: _h, ...u }: AppUser): PublicUser => u;
 
 function loadAuth() {
   try { const v = JSON.parse(readAuth('users') || '[]'); users = Array.isArray(v) ? v : []; } catch { users = []; }
   sessionId = readAuth('session');
+  try { const v = JSON.parse(readAuth('access') || '{}'); access = v && typeof v === 'object' ? v : {}; } catch { access = {}; }
   // one demo account per role, created once per browser (an admin may later change or delete them)
   if (!readAuth('demo_seeded')) {
     const now = nowIso();
@@ -104,7 +128,7 @@ function loadAuth() {
 function refresh() {
   const me = users.find((u) => u.id === sessionId && u.active);
   if (sessionId && !me) { sessionId = null; writeAuth('session', null); }
-  snapshot = { users: users.map(strip), me: me ? strip(me) : null };
+  snapshot = { users: users.map(strip), me: me ? strip(me) : null, access };
   listeners.forEach((l) => l());
 }
 function saveUsers(next: AppUser[]) {
@@ -115,6 +139,17 @@ function saveUsers(next: AppUser[]) {
 const subscribe = (l: () => void) => { listeners.add(l); return () => listeners.delete(l); };
 export const getAuth = () => snapshot;
 export const useAuth = () => useSyncExternalStore(subscribe, getAuth);
+
+export function setLevels(role: Role, levels: Record<string, Level>) {
+  const next = { ...access, [role]: levels };
+  if (!writeAuth('access', JSON.stringify(next))) throw new AppError('Could not save access settings. Browser storage may be full.');
+  access = next; refresh();
+}
+export function resetLevels(role: Role) {
+  const next = { ...access }; delete next[role];
+  if (!writeAuth('access', JSON.stringify(next))) throw new AppError('Could not save access settings.');
+  access = next; refresh();
+}
 
 // ---------- validation ----------
 const cleanUsername = (u: string) => u.trim().toLowerCase();

@@ -28,7 +28,6 @@ export function computeStats(db: DB) {
   return {
     ledger, waste,
     rawPurchased: db.purchases.filter((p) => kindOf(db, p.productId) === 'raw').reduce((s, p) => s + p.qtyKg, 0),
-    sentToYard: db.yardEntries.reduce((s, y) => s + y.qtySentKg, 0),
     processed: db.batches.reduce((s, b) => s + b.inputKg, 0),
     finishedMade, rawStock, finStock,
     purchaseValue: db.purchases.reduce((s, p) => s + p.finalCost, 0),

@@ -1,8 +1,9 @@
 import type {
-  Batch, BrokerOrder, ChequeStatus, CollectionName, CommissionType, Expense, JWDelivery, JWReceipt, JobWorkGiven, JobWorkReceived,
-  MovementReason, Payment, PayRefType, Purchase, SaleLine, SalesInvoice, SalesOrder, SalesReturn, StockTransfer, TaxMode, Attachment, BatchOutput,
+  Batch, JWMaterial, ChequeStatus, CollectionName, CommissionType, Expense, JWDelivery, JWReceipt, JobWorkGiven, JobWorkReceived,
+  MovementReason, Payment, PayRefType, Purchase, SaleLine, SalesInvoice, SalesOrder, SalesReturn, SaleExtras, StockTransfer, TaxMode, Attachment, BatchOutput,
 } from './types';
 import { AppError, fail, get, getDB, list, nextNumber, remove, removeWhere, save, transaction, isReferenced } from './store';
+import { payChannel, missingPayDetail } from './paymode';
 import { brokerageAmount, invoiceTotals, purchaseTotals, toKg } from './calc';
 import { num, round2, round3, uid } from './format';
 import { buildLedger, jwGivenTotals, jwReceivedTotals } from './ledger';
@@ -21,7 +22,13 @@ function setMovements(refType: string, refId: string, refNo: string, date: strin
 }
 const clearMovements = (refType: string, refId: string) => removeWhere('stockMovements', (m) => m.refType === refType && m.refId === refId);
 
-interface PaySpec { date: string; direction: 'receipt' | 'payment'; refType: PayRefType; refId: string; partyId: string; amount: number; modeId?: string; remarks?: string }
+interface PaySpec { date: string; direction: 'receipt' | 'payment'; refType: PayRefType; refId: string; partyId: string; amount: number; modeId?: string; reference?: string; chequeDate?: string; remarks?: string }
+/** Keeps only the detail that belongs to the payment mode (cheque no. for cheque, UTR for transfer, none for cash) and checks it is filled when money is paid. */
+function payDetail(modeId: string | undefined, amount: number, ref?: string, chequeDate?: string) {
+  const c = payChannel(list('paymentModes'), modeId);
+  if (num(amount) > 0) { const m = missingPayDetail(c, ref); if (m) fail(m); }
+  return { reference: c === 'cash' ? undefined : ref?.trim() || undefined, chequeDate: c === 'cheque' ? chequeDate || undefined : undefined };
+}
 function syncPayment(autoRef: string, spec: PaySpec | null) {
   const ex = list('payments').find((p) => p.autoRef === autoRef);
   if (!spec || num(spec.amount) <= 0) { if (ex) remove('payments', ex.id); return; }
@@ -39,8 +46,9 @@ const modeIdOf = (name: string) => list('paymentModes').find((m) => m.name.toLow
 // ---------------- purchases ----------------
 export interface PurchaseInput {
   id?: string; date: string; kind: 'own' | 'outside'; supplierId: string; productId: string; qty: number; unitId: string; rate: number;
-  transport: number; otherExpenses: number; godownId: string; billNo?: string; brokerId?: string; brokerOrderId?: string;
-  brokerageType?: CommissionType; brokerageRate?: number; paidNow: number; paymentModeId?: string; remarks?: string; attachment?: Attachment;
+  transport: number; otherExpenses: number; labour?: number; commissionPct?: number; bags?: number; bagWeightKg?: number; dueDate?: string;
+  godownId: string; billNo?: string; brokerId?: string;
+  brokerageType?: CommissionType; brokerageRate?: number; paidNow: number; paymentModeId?: string; paymentRef?: string; chequeDate?: string; remarks?: string; attachment?: Attachment;
 }
 export function savePurchase(i: PurchaseInput): Purchase {
   return transaction(() => {
@@ -53,19 +61,24 @@ export function savePurchase(i: PurchaseInput): Purchase {
     const qtyKg = toKg(i.qty, unitFactor(i.unitId));
     const brokerId = i.kind === 'outside' ? i.brokerId || undefined : undefined;
     const bAmt = brokerId ? brokerageAmount(i.brokerageType, num(i.brokerageRate), qtyKg, round2(qtyKg * num(i.rate))) : 0;
-    const t = purchaseTotals({ qtyKg, rate: i.rate, transport: i.transport, otherExpenses: i.otherExpenses, brokerageAmount: bAmt });
+    if (num(i.labour) < 0 || num(i.commissionPct) < 0 || num(i.transport) < 0) fail('Charges cannot be negative.');
+    if (i.dueDate && i.dueDate < i.date) fail('Payment due date cannot be before the purchase date.');
+    const t = purchaseTotals({ qtyKg, rate: i.rate, transport: i.transport, otherExpenses: i.otherExpenses, labour: i.labour, commissionPct: i.commissionPct, brokerageAmount: bAmt });
     if (num(i.paidNow) < 0) fail('Amount paid cannot be negative.');
     if (num(i.paidNow) > t.total + 0.01) fail('Amount paid now cannot be more than the supplier amount.');
+    const pd = payDetail(i.paymentModeId, i.paidNow, i.paymentRef, i.chequeDate);
     const existing = isNew('purchases', i.id) ? undefined : get('purchases', i.id)!;
     const rec = save('purchases', {
-      id: i.id, no: existing?.no || nextNumber('purchase'), date: i.date, kind: i.kind, supplierId: i.supplierId, productId: i.productId,
+      id: i.id, no: existing?.no || nextNumber(i.kind === 'outside' ? 'fgPurchase' : 'onionPurchase'), date: i.date, kind: i.kind, supplierId: i.supplierId, productId: i.productId,
       qty: num(i.qty), unitId: i.unitId, qtyKg, rate: num(i.rate), basicAmount: t.basic, transport: num(i.transport), otherExpenses: num(i.otherExpenses),
-      total: t.total, godownId: i.godownId, billNo: i.billNo, brokerId, brokerOrderId: brokerId ? i.brokerOrderId || undefined : undefined,
+      labour: num(i.labour), commissionPct: num(i.commissionPct), commissionAmount: t.commission,
+      bags: num(i.bags) || undefined, bagWeightKg: num(i.bagWeightKg) || undefined, dueDate: i.dueDate || undefined,
+      total: t.total, godownId: i.godownId, billNo: i.billNo, brokerId,
       brokerageType: brokerId ? i.brokerageType : undefined, brokerageRate: brokerId ? num(i.brokerageRate) : undefined, brokerageAmount: bAmt, finalCost: t.finalCost,
-      paidNow: num(i.paidNow), paymentModeId: i.paymentModeId, remarks: i.remarks, attachment: i.attachment,
+      paidNow: num(i.paidNow), paymentModeId: i.paymentModeId, paymentRef: pd.reference, chequeDate: pd.chequeDate, remarks: i.remarks, attachment: i.attachment,
     });
     setMovements('purchase', rec.id, rec.no, rec.date, [{ productId: rec.productId, godownId: rec.godownId, direction: 'IN', qtyKg, reason: 'purchase' }]);
-    syncPayment(`purchase-init:${rec.id}`, { date: rec.date, direction: 'payment', refType: 'purchase', refId: rec.id, partyId: rec.supplierId, amount: num(i.paidNow), modeId: i.paymentModeId, remarks: 'Paid at the time of purchase' });
+    syncPayment(`purchase-init:${rec.id}`, { date: rec.date, direction: 'payment', refType: 'purchase', refId: rec.id, partyId: rec.supplierId, amount: num(i.paidNow), modeId: i.paymentModeId, reference: pd.reference, chequeDate: pd.chequeDate, remarks: 'Paid at the time of purchase' });
     // brokerage record
     const bro = list('brokerage').find((b) => b.purchaseId === rec.id);
     if (brokerId && bAmt > 0) {
@@ -76,136 +89,39 @@ export function savePurchase(i: PurchaseInput): Purchase {
       remove('brokerage', bro.id);
     }
     assertNotOverpaid('purchase', rec.id);
-    if (existing?.brokerOrderId && existing.brokerOrderId !== rec.brokerOrderId) refreshBrokerOrder(existing.brokerOrderId);
-    if (rec.brokerOrderId) refreshBrokerOrder(rec.brokerOrderId);
-    // keep linked yard entries consistent
     return rec;
   });
 }
 export function deletePurchase(id: string) {
   transaction(() => {
     const p = get('purchases', id); if (!p) return;
-    if (list('yardEntries').some((y) => y.purchaseId === id)) fail('This purchase has Marketing Yard entries. Delete those first.');
+    removeLegacyYardData(id);
     if (list('batches').some((b) => b.purchaseId === id)) fail('This purchase is used in a processing batch. Delete that batch first.');
-    if (list('cheques').some((c) => c.purchaseId === id)) fail('This purchase has cheque records. Delete those first.');
     if (manualPayments('purchase', id).length) fail('Payments are recorded against this purchase. Delete the payments first.');
     const bro = list('brokerage').find((b) => b.purchaseId === id);
     if (bro) { if (manualPayments('brokerage', bro.id).length) fail('Brokerage payments exist for this purchase. Delete them first.'); remove('brokerage', bro.id); }
     syncPayment(`purchase-init:${id}`, null);
     clearMovements('purchase', id);
     remove('purchases', id);
-    if (p.brokerOrderId) refreshBrokerOrder(p.brokerOrderId);
   });
 }
 
-// ---------------- broker orders ----------------
-export function refreshBrokerOrder(orderId: string) {
-  const o = get('brokerOrders', orderId); if (!o || o.status === 'Cancelled') return;
-  const got = round3(list('purchases').filter((p) => p.brokerOrderId === orderId).reduce((s, p) => s + p.qtyKg, 0));
-  const status = got >= o.qtyKg - 0.0005 && got > 0 ? 'Fulfilled' : got > 0 ? 'In Progress' : 'Open';
-  if (status !== o.status) save('brokerOrders', { ...o, status });
-}
-export function saveBrokerOrder(i: Omit<BrokerOrder, 'no' | 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) {
-  return transaction(() => {
-    mustBeTxt(i.brokerId, 'Please select a broker.'); mustBeTxt(i.productId, 'Please select the required product.');
-    if (num(i.qtyKg) <= 0) fail('Required quantity must be more than zero.');
-    const ex = isNew('brokerOrders', i.id) ? undefined : get('brokerOrders', i.id)!;
-    const rec = save('brokerOrders', { ...i, no: ex?.no || nextNumber('brokerOrder') });
-    refreshBrokerOrder(rec.id);
-    return rec;
-  });
-}
-export function deleteBrokerOrder(id: string) {
-  transaction(() => {
-    if (list('purchases').some((p) => p.brokerOrderId === id)) fail('Purchases are linked to this order. Unlink or delete them first.');
-    remove('brokerOrders', id);
-  });
-}
-
-// ---------------- cheques & marketing yard ----------------
-function chequePayment(chequeId: string) {
-  const c = get('cheques', chequeId); if (!c) return;
-  const pur = get('purchases', c.purchaseId);
-  if (c.status === 'Cleared' && pur) {
-    syncPayment(`cheque:${c.id}`, { date: c.date, direction: 'payment', refType: 'purchase', refId: pur.id, partyId: pur.supplierId, amount: c.amount, modeId: modeIdOf('Cheque'), remarks: `Cheque ${c.chequeNo} cleared` });
-    assertNotOverpaid('purchase', pur.id);
-  } else syncPayment(`cheque:${c.id}`, null);
-}
-export interface ChequeInput { id?: string; chequeNo: string; date: string; amount: number; issuedTo: string; status: ChequeStatus; purchaseId?: string; yardEntryId?: string }
-export function saveCheque(i: ChequeInput) {
-  return transaction(() => {
-    mustBeTxt(i.chequeNo, 'Please enter the cheque number.'); mustBeTxt(i.date, 'Please enter the cheque date.');
-    if (num(i.amount) <= 0) fail('Cheque amount must be more than zero.');
-    const ex = isNew('cheques', i.id) ? undefined : get('cheques', i.id)!;
-    const pur = get('purchases', i.purchaseId);
-    const rec = save('cheques', { ...i, amount: num(i.amount), no: ex?.no || nextNumber('cheque'), supplierId: pur?.supplierId });
-    chequePayment(rec.id);
-    return rec;
-  });
-}
-export function setChequeStatus(id: string, status: ChequeStatus) {
-  transaction(() => { const c = get('cheques', id); if (!c) return; save('cheques', { ...c, status }); chequePayment(id); });
-}
-export function deleteCheque(id: string) {
-  transaction(() => {
-    const c = get('cheques', id); if (!c) return;
-    if (c.yardEntryId && get('yardEntries', c.yardEntryId)) fail('This cheque belongs to a Marketing Yard entry. Edit that entry to remove it.');
-    syncPayment(`cheque:${id}`, null); remove('cheques', id);
-  });
-}
-
-export interface YardInput {
-  id?: string; date: string; purchaseId: string; qtySent: number; unitId: string; sourceGodownId: string; vehicleNo?: string; driverName?: string; driverMobile?: string;
-  yardName: string; receivingGodownId: string; chequeNo?: string; chequeDate?: string; chequeAmount?: number; chequeIssuedTo?: string; chequeStatus?: ChequeStatus;
-  qtyReceived?: number | ''; receivedDate?: string; remarks?: string;
-}
-export function saveYardEntry(i: YardInput) {
-  return transaction(() => {
-    const pur = get('purchases', i.purchaseId); if (!pur) return fail('Please select the purchase that was sent to the yard.');
-    mustBeTxt(i.date, 'Please select the date.'); mustBeTxt(i.yardName, 'Please enter the yard name.');
-    mustBeTxt(i.sourceGodownId, 'Please select the godown the onions are sent from.');
-    mustBeTxt(i.receivingGodownId, 'Please select the godown where received onions are stored.');
-    const sent = toKg(i.qtySent, unitFactor(i.unitId));
-    if (sent <= 0) fail('Quantity sent must be more than zero.');
-    const ex = isNew('yardEntries', i.id) ? undefined : get('yardEntries', i.id)!;
-    const alreadySent = list('yardEntries').filter((y) => y.purchaseId === pur.id && y.id !== i.id).reduce((s, y) => s + y.qtySentKg, 0);
-    if (alreadySent + sent > pur.qtyKg + 0.001) fail(`Only ${round3(pur.qtyKg - alreadySent).toLocaleString('en-IN')} KG of this purchase is left to send.`);
-    const hasRecv = i.qtyReceived !== '' && i.qtyReceived !== undefined && num(i.qtyReceived) >= 0 && !!i.receivedDate;
-    if ((i.qtyReceived !== '' && i.qtyReceived !== undefined) && !i.receivedDate) fail('Please enter the receiving date.');
-    const recv = hasRecv ? toKg(num(i.qtyReceived), unitFactor(i.unitId)) : undefined;
-    if (recv !== undefined && recv > sent + 0.001) fail('Quantity received cannot be more than quantity sent.');
-    const id = i.id || uid();
-    const wantsCheque = !!i.chequeNo?.trim();
-    let chequeId = ex?.chequeId;
-    if (wantsCheque) {
-      const c = saveCheque({ id: chequeId, chequeNo: i.chequeNo!.trim(), date: i.chequeDate || i.date, amount: num(i.chequeAmount), issuedTo: i.chequeIssuedTo || '', status: i.chequeStatus || 'Issued', purchaseId: pur.id, yardEntryId: id });
-      chequeId = c.id;
-    } else if (chequeId) { syncPayment(`cheque:${chequeId}`, null); remove('cheques', chequeId); chequeId = undefined; }
-    const rec = save('yardEntries', {
-      id, no: ex?.no || nextNumber('yard'), date: i.date, purchaseId: pur.id, supplierId: pur.supplierId, productId: pur.productId, qtySentKg: sent,
-      sourceGodownId: i.sourceGodownId, vehicleNo: i.vehicleNo, driverName: i.driverName, driverMobile: i.driverMobile, yardName: i.yardName.trim(),
-      receivingGodownId: i.receivingGodownId, chequeId, qtyReceivedKg: recv, receivedDate: recv !== undefined ? i.receivedDate : undefined, remarks: i.remarks,
-    });
-    setMovements('yard', rec.id, rec.no, rec.date, [
-      { productId: rec.productId, godownId: rec.sourceGodownId, direction: 'OUT', qtyKg: sent, reason: 'yard-out' },
-      ...(recv !== undefined ? [{ productId: rec.productId, godownId: rec.receivingGodownId, direction: 'IN' as const, qtyKg: recv, reason: 'yard-in' as MovementReason, date: rec.receivedDate }] : []),
-    ]);
-    return rec;
-  });
-}
-export function deleteYardEntry(id: string) {
-  transaction(() => {
-    const y = get('yardEntries', id); if (!y) return;
+// ---------------- legacy marketing yard / cheque records ----------------
+// The Marketing Yard module was removed. Entries created by older versions are kept (their stock movements stay valid)
+// and are cleaned up together with the purchase they belong to.
+function removeLegacyYardData(purchaseId: string) {
+  for (const y of list('yardEntries').filter((x) => x.purchaseId === purchaseId)) {
     if (y.chequeId) { syncPayment(`cheque:${y.chequeId}`, null); remove('cheques', y.chequeId); }
-    clearMovements('yard', id); remove('yardEntries', id);
-  });
+    clearMovements('yard', y.id); remove('yardEntries', y.id);
+  }
+  for (const c of list('cheques').filter((x) => x.purchaseId === purchaseId)) { syncPayment(`cheque:${c.id}`, null); remove('cheques', c.id); }
 }
 
 // ---------------- production ----------------
 export interface BatchInput {
   id?: string; date: string; purchaseId?: string; rawProductId: string; inputQty: number; unitId: string; departmentId?: string; divisionId?: string;
-  location?: string; responsible?: string; godownId: string; outputGodownId: string; labour: number; processingExpenses: number; otherExpenses: number;
-  outputs: { id?: string; productId: string; qtyKg: number }[]; status: Batch['status']; remarks?: string;
+  location?: string; responsible?: string; godownId: string; outputGodownId: string; labour: number; fuelCost?: number; electricityCost?: number; maintenanceCost?: number; otherExpenses: number;
+  bags?: number; bagWeightKg?: number; outputs: { id?: string; productId: string; qtyKg: number }[]; status: Batch['status']; remarks?: string;
 }
 export function saveBatch(i: BatchInput) {
   return transaction(() => {
@@ -219,11 +135,13 @@ export function saveBatch(i: BatchInput) {
     const totalOut = outputs.reduce((s, o) => s + o.qtyKg, 0);
     if (totalOut > inputKg + 0.001) fail(`Total output (${round3(totalOut)} KG) cannot be more than input (${inputKg} KG).`);
     if (i.status === 'Completed' && !outputs.length) fail('Add at least one output product to complete the batch.');
+    if ([i.labour, i.fuelCost, i.electricityCost, i.maintenanceCost, i.otherExpenses].some((x) => num(x) < 0)) fail('Expenses cannot be negative.');
     const ex = isNew('batches', i.id) ? undefined : get('batches', i.id)!;
     const rec = save('batches', {
       id: i.id, no: ex?.no || nextNumber('batch'), date: i.date, purchaseId: i.purchaseId || undefined, rawProductId: i.rawProductId, inputKg,
       departmentId: i.departmentId, divisionId: i.divisionId, location: i.location, responsible: i.responsible, godownId: i.godownId, outputGodownId: i.outputGodownId,
-      labour: num(i.labour), processingExpenses: num(i.processingExpenses), otherExpenses: num(i.otherExpenses), outputs, status: i.status, remarks: i.remarks,
+      labour: num(i.labour), processingExpenses: ex?.processingExpenses || 0, otherExpenses: num(i.otherExpenses),
+      fuelCost: num(i.fuelCost), electricityCost: num(i.electricityCost), maintenanceCost: num(i.maintenanceCost), bags: num(i.bags) || undefined, bagWeightKg: num(i.bagWeightKg) || undefined, outputs, status: i.status, remarks: i.remarks,
     });
     setMovements('batch', rec.id, rec.no, rec.date, [
       { productId: rec.rawProductId, godownId: rec.godownId, direction: 'OUT', qtyKg: inputKg, reason: 'production-use' },
@@ -272,7 +190,7 @@ export function deleteAdjustment(id: string) {
 }
 
 // ---------------- sales ----------------
-type LineInput = { id?: string; productId: string; godownId: string; qty: number; unitId: string; rate: number };
+type LineInput = { id?: string; productId: string; godownId: string; qty: number; unitId: string; rate: number; bags?: number; bagWeightKg?: number };
 function buildLines(lines: LineInput[]): SaleLine[] {
   if (!lines.length) fail('Add at least one product.');
   return lines.map((l, n) => {
@@ -281,12 +199,12 @@ function buildLines(lines: LineInput[]): SaleLine[] {
     const qtyKg = toKg(l.qty, unitFactor(l.unitId));
     if (qtyKg <= 0) fail(`Row ${n + 1}: quantity must be more than zero.`);
     if (num(l.rate) < 0) fail(`Row ${n + 1}: rate cannot be negative.`);
-    return { id: l.id || uid(), productId: l.productId, godownId: l.godownId, qtyKg, rate: num(l.rate), amount: round2(qtyKg * num(l.rate)) };
+    return { id: l.id || uid(), productId: l.productId, godownId: l.godownId, qtyKg, rate: num(l.rate), amount: round2(qtyKg * num(l.rate)), bags: num(l.bags) || undefined, bagWeightKg: num(l.bags) > 0 ? num(l.bagWeightKg) || undefined : undefined };
   });
 }
-export interface InvoiceInput {
+export interface InvoiceInput extends SaleExtras {
   id?: string; date: string; customerId: string; orderId?: string; lines: LineInput[]; discount: number; taxMode: TaxMode; taxRate: number; transport: number;
-  paidNow: number; paymentModeId?: string; dueDate?: string; vehicleNo?: string; remarks?: string;
+  paidNow: number; paymentModeId?: string; paymentRef?: string; chequeDate?: string; dueDate?: string; vehicleNo?: string; remarks?: string;
 }
 export function saveInvoice(i: InvoiceInput) {
   return transaction(() => {
@@ -295,15 +213,31 @@ export function saveInvoice(i: InvoiceInput) {
     const t = invoiceTotals(lines, num(i.discount), i.taxMode, num(i.taxRate), num(i.transport));
     if (num(i.discount) > t.subtotal) fail('Discount cannot be more than the invoice amount.');
     if (num(i.paidNow) < 0 || num(i.paidNow) > t.total + 0.01) fail('Amount received now cannot be more than the invoice total.');
+    const pd = payDetail(i.paymentModeId, i.paidNow, i.paymentRef, i.chequeDate);
     const ex = isNew('salesInvoices', i.id) ? undefined : get('salesInvoices', i.id)!;
+    const saleKg = round3(lines.reduce((a, l) => a + l.qtyKg, 0));
+    const brokerId = i.brokerId || undefined;
+    if (brokerId && !get('brokers', brokerId)) fail('Please select a valid broker.');
+    const bAmt = brokerId ? brokerageAmount(i.brokerageType, num(i.brokerageRate), saleKg, t.taxable) : 0;
     const rec = save('salesInvoices', {
       id: i.id, no: ex?.no || nextNumber('invoice'), date: i.date, customerId: i.customerId, orderId: i.orderId || undefined, lines, subtotal: t.subtotal, discount: num(i.discount),
       taxMode: i.taxMode, taxRate: i.taxMode === 'none' ? 0 : num(i.taxRate), taxAmount: t.taxAmount, transport: num(i.transport), total: t.total,
-      paidNow: num(i.paidNow), paymentModeId: i.paymentModeId, dueDate: i.dueDate, vehicleNo: i.vehicleNo, remarks: i.remarks,
+      paidNow: num(i.paidNow), paymentModeId: i.paymentModeId, paymentRef: pd.reference, chequeDate: pd.chequeDate, dueDate: i.dueDate, vehicleNo: i.vehicleNo, remarks: i.remarks,
+      saleType: i.saleType || 'domestic', placeOfSupply: i.placeOfSupply?.trim() || undefined, exportCountry: i.saleType === 'export' ? i.exportCountry?.trim() || undefined : undefined, exportPort: i.saleType === 'export' ? i.exportPort?.trim() || undefined : undefined,
+      brokerId, brokerageType: brokerId ? i.brokerageType : undefined, brokerageRate: brokerId ? num(i.brokerageRate) : undefined, brokerageAmount: bAmt,
     } as Omit<SalesInvoice, 'id' | 'createdAt' | 'updatedAt'> & { id?: string });
     setMovements('sale', rec.id, rec.no, rec.date, lines.map((l) => ({ productId: l.productId, godownId: l.godownId, direction: 'OUT' as const, qtyKg: l.qtyKg, reason: 'sale' as MovementReason })));
-    syncPayment(`sale-init:${rec.id}`, { date: rec.date, direction: 'receipt', refType: 'sale', refId: rec.id, partyId: rec.customerId, amount: num(i.paidNow), modeId: i.paymentModeId, remarks: 'Received at the time of sale' });
+    syncPayment(`sale-init:${rec.id}`, { date: rec.date, direction: 'receipt', refType: 'sale', refId: rec.id, partyId: rec.customerId, amount: num(i.paidNow), modeId: i.paymentModeId, reference: pd.reference, chequeDate: pd.chequeDate, remarks: 'Received at the time of sale' });
     assertNotOverpaid('sale', rec.id);
+    // commission for the broker: shows in that broker's ledger
+    const bro = list('brokerage').find((b) => b.saleId === rec.id);
+    if (brokerId && bAmt > 0) {
+      save('brokerage', { id: bro?.id, no: bro?.no || nextNumber('brokerage'), date: rec.date, brokerId, saleId: rec.id, qtyKg: saleKg, basicAmount: t.taxable, type: i.brokerageType || 'percent', rate: num(i.brokerageRate), amount: bAmt });
+      assertNotOverpaid('brokerage', bro?.id || list('brokerage').find((b) => b.saleId === rec.id)!.id);
+    } else if (bro) {
+      if (manualPayments('brokerage', bro.id).length) fail('Brokerage payments exist for this sale. Delete them first.');
+      remove('brokerage', bro.id);
+    }
     if (rec.orderId) { const o = get('salesOrders', rec.orderId); if (o && o.status === 'Open') save('salesOrders', { ...o, status: 'Invoiced' }); }
     if (ex?.orderId && ex.orderId !== rec.orderId) { const o = get('salesOrders', ex.orderId); if (o && o.status === 'Invoiced') save('salesOrders', { ...o, status: 'Open' }); }
     return rec;
@@ -314,16 +248,20 @@ export function deleteInvoice(id: string) {
     const s = get('salesInvoices', id); if (!s) return;
     if (list('salesReturns').some((r) => r.invoiceId === id)) fail('Sales returns exist for this invoice. Delete them first.');
     if (manualPayments('sale', id).length) fail('Payments are recorded against this invoice. Delete the payments first.');
+    const bro = list('brokerage').find((b) => b.saleId === id);
+    if (bro) { if (manualPayments('brokerage', bro.id).length) fail('Brokerage payments exist for this sale. Delete them first.'); remove('brokerage', bro.id); }
     syncPayment(`sale-init:${id}`, null); clearMovements('sale', id); remove('salesInvoices', id);
     if (s.orderId) { const o = get('salesOrders', s.orderId); if (o) save('salesOrders', { ...o, status: 'Open' }); }
   });
 }
-export function saveSalesOrder(i: { id?: string; date: string; customerId: string; lines: LineInput[]; expectedDate?: string; status: SalesOrder['status']; remarks?: string }) {
+export function saveSalesOrder(i: { id?: string; date: string; customerId: string; lines: LineInput[]; expectedDate?: string; status: SalesOrder['status']; remarks?: string } & SaleExtras) {
   return transaction(() => {
     mustBeTxt(i.customerId, 'Please select a customer.');
     const lines = buildLines(i.lines);
     const ex = isNew('salesOrders', i.id) ? undefined : get('salesOrders', i.id)!;
-    return save('salesOrders', { id: i.id, no: ex?.no || nextNumber('salesOrder'), date: i.date, customerId: i.customerId, lines, expectedDate: i.expectedDate, status: i.status, remarks: i.remarks });
+    return save('salesOrders', { id: i.id, no: ex?.no || nextNumber('salesOrder'), date: i.date, customerId: i.customerId, lines, expectedDate: i.expectedDate, status: i.status, remarks: i.remarks,
+      saleType: i.saleType || 'domestic', placeOfSupply: i.placeOfSupply?.trim() || undefined, exportCountry: i.saleType === 'export' ? i.exportCountry?.trim() || undefined : undefined, exportPort: i.saleType === 'export' ? i.exportPort?.trim() || undefined : undefined,
+      brokerId: i.brokerId || undefined, brokerageType: i.brokerId ? i.brokerageType : undefined, brokerageRate: i.brokerId ? num(i.brokerageRate) : undefined });
   });
 }
 export function deleteSalesOrder(id: string) {
@@ -352,21 +290,33 @@ export function deleteSalesReturn(id: string) { transaction(() => { clearMovemen
 
 // ---------------- job work ----------------
 function syncJWGivenMovements(j: JobWorkGiven) {
+  const out = j.materials?.length ? j.materials : [{ productId: j.productId, godownId: j.godownId, qtyKg: j.sentKg }];
   setMovements('jobGiven', j.id, j.no, j.date, [
-    { productId: j.productId, godownId: j.godownId, direction: 'OUT', qtyKg: j.sentKg, reason: 'jobwork-out' },
+    ...out.map((m) => ({ productId: m.productId, godownId: m.godownId, direction: 'OUT' as const, qtyKg: m.qtyKg, reason: 'jobwork-out' as MovementReason })),
     ...j.receipts.map((r) => ({ productId: r.productId, godownId: r.godownId, direction: 'IN' as const, qtyKg: r.qtyKg, reason: 'jobwork-in' as MovementReason, date: r.date, remarks: r.remarks })),
   ]);
 }
-export interface JWGivenInput { id?: string; date: string; companyId: string; description: string; materialIssued?: string; productId: string; godownId: string; sentQty: number; unitId: string; expectedReturnDate?: string; rate: number; remarks?: string }
+export interface JWGivenInput { id?: string; date: string; companyId: string; workTypeId: string; workNote?: string; materialIssued?: string; materials: { id?: string; productId: string; godownId: string; qty: number; unitId: string; bags?: number; bagWeightKg?: number }[]; expectedReturnDate?: string; rate: number; remarks?: string }
 export function saveJWGiven(i: JWGivenInput) {
   return transaction(() => {
-    mustBeTxt(i.companyId, 'Please select the company.'); mustBeTxt(i.description, 'Please describe the work.'); mustBeTxt(i.productId, 'Please select the product.'); mustBeTxt(i.godownId, 'Please select the sending godown.');
-    const sentKg = toKg(i.sentQty, unitFactor(i.unitId)); if (sentKg <= 0) fail('Quantity sent must be more than zero.');
+    mustBeTxt(i.companyId, 'Please select the company.'); mustBeTxt(i.workTypeId, 'Please select the work description.');
+    const workType = get('jobWorkTypes', i.workTypeId); if (!workType) fail('Please select a valid work description.');
+    const description = i.workNote?.trim() ? `${workType!.name} – ${i.workNote.trim()}` : workType!.name;
+    const rows = i.materials.filter((m) => m.productId || num(m.qty) > 0);
+    if (!rows.length) fail('Add at least one material issued.');
+    const materials: JWMaterial[] = rows.map((m, n) => {
+      if (!m.productId) fail(`Material row ${n + 1}: please select the product.`);
+      if (!m.godownId) fail(`Material row ${n + 1}: please select the sending godown.`);
+      const qtyKg = toKg(m.qty, unitFactor(m.unitId));
+      if (qtyKg <= 0) fail(`Material row ${n + 1}: quantity must be more than zero.`);
+      return { id: m.id || uid(), productId: m.productId, godownId: m.godownId, qty: num(m.qty), unitId: m.unitId, qtyKg, bags: num(m.bags) || undefined, bagWeightKg: num(m.bags) > 0 ? num(m.bagWeightKg) || undefined : undefined };
+    });
+    const main = materials[0]; const sentKg = main.qtyKg; // the first row is the material that comes back processed
     const ex = isNew('jobWorkGiven', i.id) ? undefined : get('jobWorkGiven', i.id)!;
     const receipts = ex?.receipts || [];
     const done = receipts.reduce((s, r) => s + r.qtyKg + r.rejectedKg, 0);
-    if (sentKg < done - 0.001) fail(`Quantity sent cannot be less than material already received back (${round3(done)} KG).`);
-    const rec = save('jobWorkGiven', { id: i.id, no: ex?.no || nextNumber('jobGiven'), date: i.date, companyId: i.companyId, description: i.description, materialIssued: i.materialIssued, productId: i.productId, godownId: i.godownId, sentKg, expectedReturnDate: i.expectedReturnDate, rate: num(i.rate), receipts, remarks: i.remarks } as Omit<JobWorkGiven, 'id' | 'createdAt' | 'updatedAt'> & { id?: string });
+    if (sentKg < done - 0.001) fail(`Quantity of the main material cannot be less than what is already received back (${round3(done)} KG).`);
+    const rec = save('jobWorkGiven', { id: i.id, no: ex?.no || nextNumber('jobGiven'), date: i.date, companyId: i.companyId, description, workTypeId: i.workTypeId, workNote: i.workNote?.trim() || undefined, materialIssued: i.materialIssued, materials, productId: main.productId, godownId: main.godownId, sentKg, expectedReturnDate: i.expectedReturnDate, rate: num(i.rate), receipts, remarks: i.remarks } as Omit<JobWorkGiven, 'id' | 'createdAt' | 'updatedAt'> & { id?: string });
     syncJWGivenMovements(rec); assertNotOverpaid('jobGiven', rec.id);
     return rec;
   });
@@ -448,7 +398,7 @@ export function deleteJWReceived(id: string) {
 }
 
 // ---------------- payments & expenses ----------------
-export interface PaymentInput { id?: string; date: string; refType: PayRefType; refId: string; amount: number; modeId?: string; reference?: string; remarks?: string }
+export interface PaymentInput { id?: string; date: string; refType: PayRefType; refId: string; amount: number; modeId?: string; reference?: string; chequeDate?: string; remarks?: string }
 export function savePayment(i: PaymentInput) {
   return transaction(() => {
     const ex = isNew('payments', i.id) ? undefined : get('payments', i.id)!;
@@ -457,8 +407,9 @@ export function savePayment(i: PaymentInput) {
     if (!doc) return fail('Please select the bill or invoice this payment is for.');
     if (num(i.amount) <= 0) fail('Amount must be more than zero.');
     mustBeTxt(i.date, 'Please select the payment date.'); mustBeTxt(i.modeId, 'Please select the payment mode.');
+    const pd = payDetail(i.modeId, i.amount, i.reference, i.chequeDate);
     const direction = doc.direction === 'receivable' ? 'receipt' : 'payment';
-    const rec = save('payments', { id: i.id, no: ex?.no || nextNumber(direction), date: i.date, direction, refType: i.refType, refId: i.refId, partyId: doc.partyId, amount: round2(num(i.amount)), modeId: i.modeId, reference: i.reference, remarks: i.remarks } as Omit<Payment, 'id' | 'createdAt' | 'updatedAt'> & { id?: string });
+    const rec = save('payments', { id: i.id, no: ex?.no || nextNumber(direction), date: i.date, direction, refType: i.refType, refId: i.refId, partyId: doc.partyId, amount: round2(num(i.amount)), modeId: i.modeId, reference: pd.reference, chequeDate: pd.chequeDate, remarks: i.remarks } as Omit<Payment, 'id' | 'createdAt' | 'updatedAt'> & { id?: string });
     assertNotOverpaid(i.refType, i.refId);
     return rec;
   });

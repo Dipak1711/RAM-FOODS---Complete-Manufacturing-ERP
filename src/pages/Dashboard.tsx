@@ -37,6 +37,7 @@ function Kpi({ label, value, img, tone, trend, series, clock, onClick }: { label
 const cum = (a: number[]) => { let t = 0; return a.map((v) => (t += v)); };
 const pctChange = (arr: number[]) => { const n = arr.length, a = arr.slice(n - 3).reduce((x, y) => x + y, 0), b = arr.slice(n - 6, n - 3).reduce((x, y) => x + y, 0); return b > 0 ? ((a - b) / b) * 100 : null; };
 
+import { ProductImg } from '../components/ProductImg';
 const KIND_IMG: Record<string, string> = { raw: 'p-main', main: 'p-main', flex: 'p-flex', other: 'p-other', waste: 'p-waste' };
 const ACT_STYLE: Record<string, { bg: string; fg: string }> = { cart: { bg: '#2f9e1f', fg: '#fff' }, factory: { bg: '#ece4fb', fg: '#7c3aed' }, chart: { bg: '#e0eefc', fg: '#2b8be0' }, wallet: { bg: '#f59e0b', fg: '#fff' } };
 const PEND_STYLE = [['#fff1e3', '#f97316', '#e8f6e6', '#16803a'], ['#fff1e3', '#f97316', '#ffefe3', '#ea580c'], ['#e0eefc', '#2b8be0', '#e0eefc', '#1d6fc4'], ['#ece4fb', '#7c3aed', '#ece4fb', '#6d28d9'], ['#e3f6ea', '#16a34a', '#e8f6e6', '#16803a']];
@@ -61,9 +62,8 @@ export default function Dashboard() {
   const stockSeries = months.map((k) => db.stockMovements.filter((m) => !m.external && m.date.slice(0, 7) <= k).reduce((t, m) => t + (m.direction === 'IN' ? m.qtyKg : -m.qtyKg), 0));
   const stock = [...stockMap.entries()].map(([id, v]) => ({ id, name: nm(db.products, id), v, kind: kindOfProd(id) })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v).slice(0, 5);
   const stockMax = Math.max(1, ...stock.map((x) => x.v));
-  const pendingYard = db.yardEntries.filter((y) => y.qtyReceivedKg === undefined);
   const events = [
-    ...db.purchases.map((p) => ({ at: p.createdAt, t: 'New Purchase Added', d: `${p.kind === 'outside' ? 'Outside' : 'Onion'} Purchase #${p.no}`, ic: 'cart', c: '#2f9e1f' })),
+    ...db.purchases.map((p) => ({ at: p.createdAt, t: 'New Purchase Added', d: `${p.kind === 'outside' ? 'Finished Goods' : 'Onion'} Purchase #${p.no}`, ic: 'cart', c: '#2f9e1f' })),
     ...db.batches.map((b) => ({ at: b.createdAt, t: b.status === 'Completed' ? 'Production Batch Completed' : 'Production Batch Started', d: `Batch #${b.no}`, ic: 'factory', c: '#7c3aed' })),
     ...db.salesInvoices.map((i) => ({ at: i.createdAt, t: 'Sales Invoice Generated', d: `Invoice #${i.no}`, ic: 'chart', c: '#2b8be0' })),
     ...db.payments.map((p) => { const d = s.ledger.find((x) => x.refType === p.refType && x.refId === p.refId); return { at: p.createdAt, t: p.direction === 'receipt' ? 'Payment Received' : 'Payment Made', d: `${inr0(p.amount)} ${p.direction === 'receipt' ? 'from' : 'to'} ${d?.partyName || ''}`, ic: 'wallet', c: '#f59e0b' }; }),
@@ -71,8 +71,7 @@ export default function Dashboard() {
   const recent = <T extends { date: string; createdAt: string }>(a: T[], n = 5) => [...a].sort((x, y) => y.date.localeCompare(x.date) || y.createdAt.localeCompare(x.createdAt)).slice(0, n);
   const jw = [...db.jobWorkGiven.filter((j) => jwGivenTotals(j).pending > 0.0005).map((j) => ({ id: j.id, no: j.no, who: nm(db.jobWorkCompanies, j.companyId), kind: 'Given', pending: jwGivenTotals(j).pending, status: jwGivenStatus(j), to: '/jobwork/given' })), ...db.jobWorkReceived.filter((j) => jwReceivedTotals(j).pending > 0.0005).map((j) => ({ id: j.id, no: j.no, who: nm(db.jobWorkCompanies, j.clientId), kind: 'Received', pending: jwReceivedTotals(j).pending, status: jwReceivedStatus(j), to: '/jobwork/received' }))].slice(0, 6);
   const pendingItems: [string, number, string, string][] = [
-    ['Marketing Yard Entries', pendingYard.length, '/yard', 'yard'], ['Pending Cheques', db.cheques.filter((c) => c.status === 'Issued' || c.status === 'Pending').length, '/yard', 'receipt'],
-    ['Outstanding Receipts', s.ledger.filter((d) => d.direction === 'receivable' && d.outstanding > 0.005).length, '/accounts/receivables', 'wallet'], ['Pending Payments', s.ledger.filter((d) => d.direction === 'payable' && d.outstanding > 0.005).length, '/accounts/payables', 'rupee'], ['Job Work Pending', s.pendingJW, '/jobwork/given', 'wrench'],
+    ['Outstanding Receipts', s.ledger.filter((d) => d.direction === 'receivable' && d.outstanding > 0.005).length, '/accounting/receivable', 'wallet'], ['Pending Payments', s.ledger.filter((d) => d.direction === 'payable' && d.outstanding > 0.005).length, '/accounting/payable', 'rupee'], ['Job Work Pending', s.pendingJW, '/jobwork/given', 'wrench'],
   ];
   const segs = [['Main Product', 'main', '#2f9e1f'], ['Flex', 'flex', '#f59e0b'], ['Other', 'other', '#7c3aed'], ['Waste', 'waste', '#d1d5db']] as const;
   const R = 78, C = 2 * Math.PI * R; let acc = 0;
@@ -93,8 +92,8 @@ export default function Dashboard() {
         <Kpi label="Total Production" value={`${nf(s.finishedMade, 0)} kg`} img="k-production" tone="orange" series={last6.map((x) => x.output)} trend={pctChange(last6.map((x) => x.output))} onClick={() => nav('/production/reports')} />
         <Kpi label="Total Stock" value={`${nf(stockTotal, 0)} kg`} img="k-stock" tone="purple" series={stockSeries} trend={pctChange(stockSeries)} onClick={() => nav('/inventory/stock')} />
         <Kpi label="Total Sales" value={inr0(s.salesValue)} img="k-sales" tone="blue" series={last6.map((x) => x.sales)} trend={pctChange(last6.map((x) => x.sales))} onClick={() => nav('/sales/invoices')} />
-        <Kpi label="Pending Receivables" value={inr0(s.receivable)} img="k-recv" tone="teal" series={cum(last6.map((x) => x.sales))} clock onClick={() => nav('/accounts/receivables')} />
-        <Kpi label="Pending Payables" value={inr0(s.payable)} img="k-pay" tone="red" series={cum(last6.map((x) => x.purchase))} clock onClick={() => nav('/accounts/payables')} />
+        <Kpi label="Pending Receivables" value={inr0(s.receivable)} img="k-recv" tone="teal" series={cum(last6.map((x) => x.sales))} clock onClick={() => nav('/accounting/receivable')} />
+        <Kpi label="Pending Payables" value={inr0(s.payable)} img="k-pay" tone="red" series={cum(last6.map((x) => x.purchase))} clock onClick={() => nav('/accounting/payable')} />
       </div>
       <div className="chart-row">
         <Card title={<span className="ct"><Icon name="bars" size={20} />Monthly Purchase vs Sales</span>} actions={<Legend items={[{ label: 'Purchase', color: '#2f9e1f' }, { label: 'Sales', color: '#f59e0b' }]} />}>
@@ -111,14 +110,14 @@ export default function Dashboard() {
         </Card>
         <Card title={<span className="ct"><Icon name="box" size={20} />Stock by Product</span>} actions={<select className="pill-sel" value={stockGodown} onChange={(e) => setStockGodown(e.target.value)}><option value="">All Godowns</option>{db.godowns.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>}>
           {stock.length ? <div className="stock-list">{stock.map((x) => (
-            <div key={x.id} className="stock-row"><img src={`/img/${KIND_IMG[x.kind] || 'p-other'}.png`} alt="" /><div className="sr-mid"><span>{x.name}</span><div className="sr-bar"><div style={{ width: `${(x.v / stockMax) * 100}%`, background: KIND_COL[x.kind] }} /></div></div><b>{nf(x.v, 0)} kg</b></div>))}</div> : <div className="chart-empty">No stock yet</div>}
+            <div key={x.id} className="stock-row"><ProductImg name={x.name} kind={x.kind} /><div className="sr-mid"><span>{x.name}</span><div className="sr-bar"><div style={{ width: `${(x.v / stockMax) * 100}%`, background: KIND_COL[x.kind] }} /></div></div><b>{nf(x.v, 0)} kg</b></div>))}</div> : <div className="chart-empty">No stock yet</div>}
         </Card>
       </div>
       <div className="bottom-row">
         <Card title={<span className="ct bolt"><Icon name="bolt" size={20} />Recent Activities</span>} pad={false} actions={<button className="link-btn" onClick={() => nav('/inventory/movements')}>View All →</button>}>
           {events.length ? <div className="act-list">{events.map((e, i) => <div key={i} className="act"><span className="act-ic" style={{ background: ACT_STYLE[e.ic].bg, color: ACT_STYLE[e.ic].fg }}><Icon name={e.ic} size={17} /></span><div><b>{e.t}</b><div className="sub">{e.d} · {ago(e.at)}</div></div></div>)}</div> : <div className="empty"><p>Activity will appear here.</p></div>}
         </Card>
-        <Card title={<span className="ct clk"><Icon name="clock" size={20} />Pending Items</span>} pad={false} actions={<button className="link-btn" onClick={() => nav('/accounts/payables')}>View All →</button>}>
+        <Card title={<span className="ct clk"><Icon name="clock" size={20} />Pending Items</span>} pad={false} actions={<button className="link-btn" onClick={() => nav('/accounting/payable')}>View All →</button>}>
           <div className="pending-list">{pendingItems.map(([l, n, to, ic], i) => <button key={l} onClick={() => nav(to)}><span className="pi" style={{ background: PEND_STYLE[i][0], color: PEND_STYLE[i][1] }}><Icon name={ic} size={16} /></span>{l}<span className="n" style={{ background: PEND_STYLE[i][2], color: PEND_STYLE[i][3] }}>{n}</span></button>)}</div>
         </Card>
         <div className="side-col">
@@ -131,13 +130,12 @@ export default function Dashboard() {
       {empty && (
         <div className="info-box" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 16 }}>
           <Icon name="info" /> <span style={{ flex: 1 }}>Welcome to RAM FOODS. Start by adding your suppliers and customers, then record your first purchase.</span>
-          <button className="btn btn-primary btn-sm" onClick={() => nav('/masters')}>Open Masters</button><button className="btn btn-outline btn-sm" onClick={() => nav('/purchase/onion?new=1')}>New Purchase</button>
+          <button className="btn btn-primary btn-sm" onClick={() => nav('/settings/lists')}>Open Masters</button><button className="btn btn-outline btn-sm" onClick={() => nav('/purchase/onion?new=1')}>New Purchase</button>
         </div>
       )}
       <h3 className="section-title">More Business Figures</h3>
       <div className="stat-grid">
-        <Stat label="Total Raw Onion Purchased" value={`${nf(s.rawPurchased, 0)} KG`} icon="cart" onClick={() => nav('/purchase/invoices')} />
-        <Stat label="Onion Sent to Yard" value={`${nf(s.sentToYard, 0)} KG`} icon="yard" tone="orange" onClick={() => nav('/yard')} />
+        <Stat label="Total Raw Onion Purchased" value={`${nf(s.rawPurchased, 0)} KG`} icon="cart" onClick={() => nav('/purchase/onion')} />
         <Stat label="Total Onion Processed" value={`${nf(s.processed, 0)} KG`} icon="factory" onClick={() => nav('/production/batches')} />
         <Stat label="Raw Material Stock" value={`${nf(s.rawStock, 0)} KG`} icon="leaf" onClick={() => nav('/inventory/stock')} />
         <Stat label="Finished Stock" value={`${nf(s.finStock, 0)} KG`} icon="box" tone="orange" onClick={() => nav('/inventory/stock')} />
@@ -153,9 +151,6 @@ export default function Dashboard() {
         </Card>
         <Card title="Latest Production Batches" pad={false} actions={<button className="link-btn" onClick={() => nav('/production/batches')}>View all</button>}>
           {db.batches.length ? <div className="mini-list">{recent(db.batches).map((b) => <div className="mini-row click" key={b.id} onClick={() => nav('/production/batches')}><div><b>{b.no} · {nm(db.products, b.rawProductId)}</b><div className="sub">{fmtDate(b.date)} · {nf(b.inputKg, 0)} KG in</div></div><Badge tone="green">{nf(batchStats(db, b).goodYield, 1) + '% yield'}</Badge></div>)}</div> : <div className="empty"><p>No batches yet.</p></div>}
-        </Card>
-        <Card title="Pending Yard Transactions" pad={false} actions={<button className="link-btn" onClick={() => nav('/yard')}>View all</button>}>
-          {pendingYard.length ? <div className="mini-list">{pendingYard.slice(0, 5).map((y) => <div className="mini-row click" key={y.id} onClick={() => nav('/yard')}><div><b>{y.no}</b><div className="sub">{nm(db.suppliers, y.supplierId)} · {y.yardName}</div></div><div style={{ textAlign: 'right' }}><b>{nf(y.qtySentKg, 0)} KG</b><div className="sub">{fmtDate(y.date)}</div></div></div>)}</div> : <div className="empty"><p>No yard entries waiting.</p></div>}
         </Card>
         <Card title="Pending Job Work" pad={false}>
           {jw.length ? <div className="mini-list">{jw.map((j) => <div className="mini-row click" key={j.id} onClick={() => nav(j.to)}><div><b>{j.who}</b><div className="sub">{j.no} · {j.kind}</div></div><div style={{ textAlign: 'right' }}><b>{nf(j.pending, 0)} KG</b><div><Badge>{j.status}</Badge></div></div></div>)}</div> : <div className="empty"><p>No pending job work.</p></div>}

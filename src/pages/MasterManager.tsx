@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useDB, save, list } from '../core/store';
 import { MASTERS, FieldDef, MasterDef } from '../core/masterdefs';
 import { DataTable, Column } from '../components/DataTable';
-import { Field, FormGrid, Input, Modal, NumInput, RowActions, Select, Textarea, confirmDelete, toast, toastError } from '../components/ui';
+import { Field, FormGrid, Input, Modal, NumInput, PageHeader, RowActions, Select, Textarea, confirmDelete, toast, toastError } from '../components/ui';
 import { deleteMaster } from '../core/services';
 import { Icon } from '../components/Icon';
 import type { DB } from '../core/types';
@@ -35,7 +35,7 @@ export function MasterForm({ def, record, onClose, onSaved }: { def: MasterDef; 
     return <Input value={String(v)} onChange={(x) => set(fd.key, x)} placeholder={fd.placeholder} type={fd.type === 'tel' ? 'tel' : 'text'} autoFocus={fd.key === 'name'} />;
   };
   return (
-    <Modal title={`${record ? 'Edit' : 'Add'} ${def.singular}`} size={def.fields.length > 4 ? 'md' : 'sm'} onClose={onClose}
+    <Modal page title={`${record ? 'Edit' : 'Add'} ${def.singular}`} size={def.fields.length > 4 ? 'md' : 'sm'} onClose={onClose}
       footer={<><button className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-primary" onClick={submit}>Save {def.singular}</button></>}>
       <FormGrid cols={def.fields.length > 4 ? 3 : 2}>
         {def.fields.map((fd) => <Field key={fd.key} label={fd.label} required={fd.required} error={errors[fd.key]} hint={fd.hint} span={fd.span}>{render(fd)}</Field>)}
@@ -51,7 +51,7 @@ const display = (db: DB, fd: FieldDef, r: any): string => {
   return String(v);
 };
 
-export function MasterManager({ master, extraColumns, canAdd = true }: { master: string; extraColumns?: Column<any>[]; canAdd?: boolean }) {
+export function MasterManager({ master, extraColumns, canAdd = true, page }: { master: string; extraColumns?: Column<any>[]; canAdd?: boolean; page?: boolean }) {
   const db = useDB();
   const def = MASTERS[master];
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
@@ -62,13 +62,16 @@ export function MasterManager({ master, extraColumns, canAdd = true }: { master:
     ...(extraColumns || []),
     { header: '', noExport: true, noSort: true, width: 90, render: (r) => <RowActions onEdit={() => setEditing(r)} onDelete={() => confirmDelete(r.name, () => deleteMaster(def.coll, r.id))} /> },
   ];
+  const addBtn = canAdd ? <button className="btn btn-primary" onClick={() => setEditing(null)}><Icon name="plus" size={16} />Add {def.singular}</button> : undefined;
+  const table = (
+    <DataTable rows={rows} columns={cols} exportName={def.title} title={def.title} emptyTitle={`No ${def.title.toLowerCase()} yet`} emptyText={`Add your first ${def.singular.toLowerCase()} to get started.`}
+      toolbar={!page ? addBtn : undefined} emptyAction={addBtn} onRowClick={(r) => setEditing(r)} />
+  );
   return (
-    <>
-      {def.help && <div className="info-box">{def.help}</div>}
-      <DataTable rows={rows} columns={cols} exportName={def.title} title={def.title} emptyTitle={`No ${def.title.toLowerCase()} yet`} emptyText={`Add your first ${def.singular.toLowerCase()} to get started.`}
-        emptyAction={canAdd ? <button className="btn btn-primary" onClick={() => setEditing(null)}><Icon name="plus" size={16} />Add {def.singular}</button> : undefined}
-        toolbar={canAdd ? <button className="btn btn-primary btn-sm" onClick={() => setEditing(null)}><Icon name="plus" size={16} />Add {def.singular}</button> : undefined} onRowClick={(r) => setEditing(r)} />
+    <div>
+      {page && <PageHeader eyebrow="Settings" title={def.title} actions={addBtn} />}
+      {table}
       {editing !== undefined && <MasterForm def={def} record={editing || undefined} onClose={() => setEditing(undefined)} />}
-    </>
+    </div>
   );
 }
