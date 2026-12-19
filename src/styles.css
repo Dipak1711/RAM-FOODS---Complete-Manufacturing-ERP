@@ -807,3 +807,11 @@ button.user-chip:focus-visible{outline:2px solid var(--forest);outline-offset:2p
 
 /* RAM FOODS banner title: extra-heavy (system fonts cap at 700, so thicken with a stroke) */
 .hero h2{font-weight:900;-webkit-text-stroke:2.2px #10361a;paint-order:stroke fill;letter-spacing:1.5px}
+
+/* Mobile: small dialogs (e.g. quick-add a name) stay compact and centred, not full-screen */
+@media (max-width:560px){
+  .modal-backdrop:not(.page){padding:12px;align-items:center}
+  .modal-backdrop:not(.page) .modal{min-height:0;max-height:88vh;max-height:88dvh;border-radius:14px;width:100%;display:flex;flex-direction:column}
+  .modal-backdrop:not(.page) .modal-body{overflow-y:auto}
+  .modal-backdrop.page .modal{min-height:100%}
+}
