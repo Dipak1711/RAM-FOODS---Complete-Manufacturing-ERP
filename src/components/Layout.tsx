@@ -28,10 +28,23 @@ const CHILD_ICON: Record<string, string> = {
   '/sales/orders': 'file', '/sales/invoices': 'receipt', '/sales/returns': 'undo', '/jobwork/given': 'wrench', '/jobwork/received': 'download',
   '/settings/customers': 'users', '/settings/brokers': 'users', '/settings/jobWorkCompanies': 'wrench', '/settings/products': 'box', '/settings/onionTypes': 'leaf', '/settings/godowns': 'yard', '/settings/units': 'bars', '/settings/access': 'settings', '/settings/lists': 'filter', '/settings/company': 'file', '/settings/users': 'users', '/settings/backup': 'database', '/accounting': 'chart', '/accounting/vouchers': 'file', '/accounting/accounts': 'users', '/accounting/ledger': 'database', '/accounting/report': 'receipt',
 };
-const QUICK = [
-  { label: 'New Onion Purchase', to: '/purchase/onion?new=1' }, { label: 'New Finished Goods Purchase', to: '/purchase/outside?new=1' },
-  { label: 'New Processing Batch', to: '/production/batches?new=1' }, { label: 'New Sales Invoice', to: '/sales/invoices?new=1' }, { label: 'Cash Payment', to: '/accounting/vouchers/cash-payment?new=1' },
-];
+// sub-pages that belong to a sidebar item (e.g. Bank Book lives under "Accounting Report")
+const ACCT_REPORTS = ['day-book', 'cash-book', 'bank-book', 'receivable', 'payable', 'balance-sheet', 'profit-loss'];
+const childFor = (pathname: string): string | undefined => {
+  const hit = NAV.flatMap((n) => n.children || []).find((c) => c.path === pathname || (c.path !== '/accounting' && pathname.startsWith(c.path + '/')));
+  if (hit) return hit.path;
+  if (ACCT_REPORTS.some((r) => pathname === `/accounting/${r}`)) return '/accounting/report';
+  return undefined;
+};
+const titleCase = (slug: string) => slug.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+/** Last breadcrumb for a page below a sidebar item, e.g. Accounting Report > Bank Book. */
+const leafLabel = (pathname: string, childPath: string): string | undefined => {
+  if (pathname === childPath) return undefined;
+  const rest = pathname.slice(childPath.length).split('/').filter(Boolean);
+  if (childPath === '/accounting/report') return titleCase(pathname.split('/').pop()!);
+  if (childPath === '/accounting/vouchers') return rest[0] ? titleCase(rest[0]) : undefined;
+  return undefined;
+};
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() || '').join('') || '?';
 const titleFor = (path: string) => {
   for (const n of NAV) { if (n.path === path) return n.label; for (const c of n.children || []) if (c.path === path) return c.label; }
@@ -45,13 +58,16 @@ export function Layout() {
   const role = me?.role;
   const navItems = NAV.map((n) => (n.children ? { ...n, children: n.children.filter((c) => canAccess(role, c.path) && (!c.path.startsWith('/settings/') || canSeeTab(role, c.path.split('/')[2]))) } : n))
     .filter((n) => (n.children ? n.children.length > 0 : canAccess(role, n.path!)));
-  const quickItems = QUICK.filter((q) => canAccess(role, q.to.split('?')[0]));
   const pendingCount = buildLedger(db).filter((d) => d.outstanding > 0.005).length;
   const trail: { label: string; to?: string }[] = [];
   for (const n of NAV) {
     if (n.path && n.path === loc.pathname && n.path !== '/') trail.push({ label: n.label });
-    const c = n.children?.find((k) => k.path === loc.pathname);
-    if (c) trail.push({ label: n.label, to: n.children![0].path }, { label: c.label, to: c.path });
+    const c = n.children?.find((k) => k.path === childFor(loc.pathname));
+    if (c) {
+      const leaf = leafLabel(loc.pathname, c.path);
+      trail.push({ label: n.label, to: n.children![0].path }, { label: c.label, to: c.path });
+      if (leaf) trail.push({ label: leaf });
+    }
   }
   const [open, setOpen] = useState(false);
   const [sideW, setSideW] = useState(() => { const v = Number(getUiPref('sidebar_w')); return v >= SIDE_MIN && v <= SIDE_MAX ? v : SIDE_DEFAULT; });
@@ -75,7 +91,6 @@ export function Layout() {
     '/jobwork/received': led.filter((d) => d.refType === 'jobReceived').length,
     '/inventory/transfer': 0,
   };
-  const [quick, setQuick] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
   useEffect(() => {
     if (!userMenu) return;
@@ -84,9 +99,9 @@ export function Layout() {
   }, [userMenu]);
   const signOut = () => { setUserMenu(false); logout(); nav('/login', { replace: true }); };
   const [openGroup, setOpenGroup] = useState<string | null | undefined>(undefined); // undefined = follow current page; one group open at a time
-  useEffect(() => { setOpen(false); setQuick(false); setOpenGroup(undefined); window.scrollTo(0, 0); }, [loc.pathname]);
+  useEffect(() => { setOpen(false); setOpenGroup(undefined); window.scrollTo(0, 0); }, [loc.pathname]);
   useEffect(() => { document.title = `${titleFor(loc.pathname)} · ${s.company.name}`; }, [loc.pathname, s.company.name]);
-  const isOpen = (n: NavItem) => openGroup === undefined ? !!n.children?.some((c) => c.path === loc.pathname) : openGroup === n.label;
+  const isOpen = (n: NavItem) => openGroup === undefined ? !!n.children?.some((c) => c.path === childFor(loc.pathname)) : openGroup === n.label;
   return (
     <div className={`app ${resizing ? 'is-resizing' : ''}`}>
       <aside className={`sidebar ${open ? 'open' : ''}`}>
@@ -111,7 +126,7 @@ export function Layout() {
                   <Icon name={o ? 'down' : 'chevron'} size={16} className="sb-caret" />
                 </button>
                 {o && <div className="sb-sub">{kids.map((c, i) => (
-                  <NavLink key={c.path} to={c.path} end={c.path === '/accounting'} className={({ isActive }) => `sb-item t${(gi + i) % 6} ${isActive ? 'active' : ''}`}>
+                  <NavLink key={c.path} to={c.path} end={c.path === '/accounting'} className={() => `sb-item t${(gi + i) % 6} ${childFor(loc.pathname) === c.path ? 'active' : ''}`}>
                     <span className="sb-ico"><Icon name={CHILD_ICON[c.path] || 'file'} size={17} /></span><span className="sb-label">{c.label}</span>{badges[c.path] > 0 && <span className="sb-badge">{badges[c.path]}</span>}
                   </NavLink>
                 ))}</div>}

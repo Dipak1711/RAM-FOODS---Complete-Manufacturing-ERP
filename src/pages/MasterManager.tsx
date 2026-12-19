@@ -35,7 +35,7 @@ export function MasterForm({ def, record, onClose, onSaved }: { def: MasterDef; 
     return <Input value={String(v)} onChange={(x) => set(fd.key, x)} placeholder={fd.placeholder} type={fd.type === 'tel' ? 'tel' : 'text'} autoFocus={fd.key === 'name'} />;
   };
   return (
-    <Modal page title={`${record ? 'Edit' : 'Add'} ${def.singular}`} size={def.fields.length > 4 ? 'md' : 'sm'} onClose={onClose}
+    <Modal title={`${record ? 'Edit' : 'Add'} ${def.singular}`} size={def.fields.length > 4 ? 'md' : 'sm'} onClose={onClose}
       footer={<><button className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-primary" onClick={submit}>Save {def.singular}</button></>}>
       <FormGrid cols={def.fields.length > 4 ? 3 : 2}>
         {def.fields.map((fd) => <Field key={fd.key} label={fd.label} required={fd.required} error={errors[fd.key]} hint={fd.hint} span={fd.span}>{render(fd)}</Field>)}

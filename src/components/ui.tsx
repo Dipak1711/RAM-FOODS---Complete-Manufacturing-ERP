@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { Icon } from './Icon';
 import { useDB, save } from '../core/store';
@@ -59,22 +60,26 @@ export function UIHost() {
 // ---------- modal ----------
 export function Modal({ title, children, footer, onClose, size = 'md', page }: { title: ReactNode; children: ReactNode; footer?: ReactNode; onClose: () => void; size?: 'sm' | 'md' | 'lg' | 'xl'; page?: boolean }) {
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const h = (e: KeyboardEvent) => { if (e.key !== 'Escape') return; const all = document.querySelectorAll('.modal-backdrop'); if (all[all.length - 1] === ref.current) onClose(); }; // only the top layer
     document.addEventListener('keydown', h);
     document.body.style.overflow = 'hidden';
     return () => { document.removeEventListener('keydown', h); document.body.style.overflow = ''; };
   }, [onClose]);
   // a full-page form must go away when the user clicks any sidebar link (even to the same route)
+  const ref = useRef<HTMLDivElement>(null);
   const loc = useLocation(); const startKey = useRef(loc.key); const closeRef = useRef(onClose); closeRef.current = onClose;
   useEffect(() => { if (loc.key !== startKey.current && page) closeRef.current(); }, [loc.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <div className={`modal-backdrop ${page ? 'page' : ''}`} onMouseDown={(e) => !page && e.target === e.currentTarget && onClose()}>
+  // portal to <body>: a dialog opened from inside a full-page form must not inherit that page's styles
+  return createPortal(
+    <div ref={ref} className={`modal-backdrop ${page ? 'page' : ''}`} onMouseDown={(e) => !page && e.target === e.currentTarget && onClose()}>
       <div className={`modal modal-${size}`} role="dialog" aria-modal="true">
         <div className="modal-head">{page && <button className="btn btn-ghost btn-sm" onClick={onClose}>← Back</button>}<h3>{title}</h3>{!page && <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" /></button>}</div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
       </div>
     </div>
+  ,
+    document.body,
   );
 }
 

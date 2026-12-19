@@ -29,6 +29,7 @@ const origErr = console.error; console.error = (...a: any[]) => { const m = a.ma
   const btn = (r: any, re: RegExp) => Array.from(r.container.ownerDocument.querySelectorAll('button')).filter((b: any) => re.test(b.textContent || '') && !b.disabled) as HTMLElement[];
   // 1. every page renders
   for (const rt of routes) { errors.length = 0; try { const r = await mount(rt); ok((r.container.textContent || '').length > 50, `render ${rt}`); ok(errors.length === 0, `console errors on ${rt}: ${errors[0]}`); } catch (e: any) { ok(false, `crash ${rt}: ${e.message}`); } }
+  { const r = await mount('/accounting/bank-book'); const t = r.container.querySelector('.crumbs')?.textContent || ''; ok(/Accounting/.test(t) && /Accounting Report/.test(t) && /Bank Book/.test(t), `accounting breadcrumb: ${t}`); ok(!!r.container.querySelector('.sb-item.active'), 'sidebar item highlighted on bank book'); }
   // 2. dashboard shows target numbers
   { const r = await mount('/'); const t = r.container.textContent || ''; for (const x of ['12,50,000', '14,75,000', '45,200', '12,500', '2,25,000', '1,80,000']) ok(t.includes(x), `dashboard has ${x}`); }
   // 3. every report renders
