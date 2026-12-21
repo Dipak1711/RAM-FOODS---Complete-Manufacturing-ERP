@@ -22,14 +22,21 @@ const REASONS: Record<string, string> = {
 };
 export const reasonLabel = (r: string) => REASONS[r] || r;
 
+type StockTab = 'raw' | 'finished' | 'waste';
+const STOCK_TABS: [StockTab, string][] = [['raw', 'Raw Material'], ['finished', 'Finished Goods'], ['waste', 'Waste / Rejected']];
+
 export function StockOverview() {
   const db = useDB();
   const [godown, setGodown] = useState(''); const [cat, setCat] = useState(''); const [prod, setProd] = useState('');
+  const [tab, setTab] = useState<StockTab>('raw');
   const [adj, setAdj] = useState(false);
   const [hist, setHist] = useState<Balance | null>(null);
   const reserved = useMemo(() => reservedStock(db), [db]);
   const balances = useMemo(() => [...computeBalances(db.stockMovements).values()], [db.stockMovements]);
-  const rows = balances.filter((b) => (!godown || b.godownId === godown) && (!prod || b.productId === prod) && (!cat || db.products.find((p) => p.id === b.productId)?.categoryId === cat)).map((b) => ({ ...b, id: bkey(b.productId, b.godownId) }));
+  const tabOfCat = (categoryId?: string): StockTab => { const k = db.categories.find((c) => c.id === categoryId)?.kind; return k === 'raw' || k === 'waste' ? k : 'finished'; };
+  const tabOf = (productId: string) => tabOfCat(db.products.find((p) => p.id === productId)?.categoryId);
+  const tabName = STOCK_TABS.find((t) => t[0] === tab)![1];
+  const rows = balances.filter((b) => tabOf(b.productId) === tab && (!godown || b.godownId === godown) && (!prod || b.productId === prod) && (!cat || db.products.find((p) => p.id === b.productId)?.categoryId === cat)).map((b) => ({ ...b, id: bkey(b.productId, b.godownId) }));
   const own = db.stockMovements.filter((m) => !m.external);
   const bal = (kinds: string[]) => [...computeBalances(own).values()].filter((b) => kinds.includes(db.categories.find((c) => c.id === db.products.find((p) => p.id === b.productId)?.categoryId)?.kind || '')).reduce((s, b) => s + b.available, 0);
   const cols: Column<(typeof rows)[number]>[] = [
@@ -52,8 +59,10 @@ export function StockOverview() {
         <Stat label="Waste / Rejected" value={`${nf(bal(['waste']), 0)} KG`} icon="trash" tone="red" />
         <Stat label="Godowns" value={db.godowns.length} icon="yard" tone="blue" />
       </div>
-      <DataTable rows={rows} columns={cols} exportName="Stock Overview" title="Stock Overview" pageSize={50}
-        filters={<><FilterSelect label="Godown" value={godown} onChange={setGodown} options={db.godowns.map((g) => ({ value: g.id, label: g.name }))} /><FilterSelect label="Category" value={cat} onChange={setCat} options={db.categories.map((c) => ({ value: c.id, label: c.name }))} /><FilterSelect label="Product" value={prod} onChange={setProd} options={db.products.map((p) => ({ value: p.id, label: p.name }))} /></>}
+      <div className="page-tabs" role="tablist">{STOCK_TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => { setTab(k); setCat(''); setProd(''); }}>{label}<span>{balances.filter((b) => tabOf(b.productId) === k).length}</span></button>)}</div>
+      <DataTable key={tab} rows={rows} columns={cols} exportName={`${tabName} Stock`} title={`${tabName} Stock`} pageSize={50}
+        exportTotals={(r) => cols.filter((c) => !c.noExport && c.text).map((c, i) => (i === 0 ? 'Total' : c.header === 'Available (KG)' ? Math.round(r.reduce((s, b) => s + b.available, 0) * 1000) / 1000 : ''))}
+        filters={<><FilterSelect label="Godown" value={godown} onChange={setGodown} options={db.godowns.map((g) => ({ value: g.id, label: g.name }))} /><FilterSelect label="Category" value={cat} onChange={setCat} options={db.categories.filter((c) => tabOfCat(c.id) === tab).map((c) => ({ value: c.id, label: c.name }))} /><FilterSelect label="Product" value={prod} onChange={setProd} options={db.products.filter((p) => tabOf(p.id) === tab).map((p) => ({ value: p.id, label: p.name }))} /></>}
         emptyTitle="No stock recorded yet" emptyText="Stock appears here after purchases, production or an opening stock entry." emptyAction={<button className="btn btn-primary" onClick={() => setAdj(true)}>Add Opening Stock</button>}
         footer={(r) => <tr><td colSpan={5}>Total</td><td className="t-right">{nf(r.reduce((s, b) => s + b.available, 0), 3)}</td><td colSpan={3} /></tr>} />
       {adj && <AdjustmentForm onClose={() => setAdj(false)} />}

@@ -28,7 +28,7 @@ export function UsersPanel() {
   const addBtn = (cls: string) => <button className={cls} onClick={() => setEditing(null)}><Icon name="plus" size={16} />Add User</button>;
   return (
     <>
-      <PageHeader eyebrow="Settings" title="Users" actions={addBtn('btn btn-primary')} />
+      <PageHeader title="Users" actions={addBtn('btn btn-primary')} />
       <DataTable rows={users} columns={cols} title="Users" exportName="Users" search={false} onRowClick={(u) => setEditing(u)}
         emptyTitle="No users yet" emptyAction={addBtn('btn btn-primary')} />
       {editing !== undefined && <UserForm user={editing || undefined} isMe={!!editing && editing.id === me?.id} onClose={() => setEditing(undefined)} />}

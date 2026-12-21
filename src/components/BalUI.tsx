@@ -8,7 +8,7 @@ export function Bal({ children }: { children: ReactNode }) { return <div classNa
 /** The app header already shows the breadcrumb, so pages add none of their own. */
 export function Crumbs(_: { items: { label: string; to?: string }[] }) { return null; }
 export function Title({ title, children }: { title: string; children?: ReactNode }) {
-  return <div className="ptitle"><h1>{title}</h1><div className="pa">{children}</div></div>;
+  return <div className="page-head"><h1>{title}</h1><div className="pa">{children}</div></div>;
 }
 
 export interface BCol<T> { h: string; r?: boolean; cell: (row: T) => ReactNode; text?: (row: T) => string | number }

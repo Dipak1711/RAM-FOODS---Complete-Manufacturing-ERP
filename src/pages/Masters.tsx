@@ -23,8 +23,8 @@ export default function Masters() {
   if (id === 'lists') return <DropdownLists />;
   if (id === 'users') return <UsersPanel />;
   if (id === 'access') return <AccessControl />;
-  if (id === 'backup') return <><PageHeader eyebrow="Settings" title="Backup & Data" /><BackupPanel /></>;
-  if (id === 'company') return <><PageHeader eyebrow="Settings" title="Company & Billing" /><CompanyForm /><BagForm /><GstForm /></>;
+  if (id === 'backup') return <><PageHeader title="Backup & Data" /><BackupPanel /></>;
+  if (id === 'company') return <><PageHeader title="Company & Billing" /><CompanyForm /><BagForm /><GstForm /></>;
   return <Navigate to="/settings/lists" replace />;
 }
 
@@ -35,7 +35,7 @@ function DropdownLists() {
   const cur = LIST_KEYS.includes(sp.get('list') || '') ? sp.get('list')! : LIST_KEYS[0];
   return (
     <>
-      <PageHeader eyebrow="Settings" title="Drop-down Lists" />
+      <PageHeader title="Drop-down Lists" />
       <div className="lists-layout">
         <nav className="card lists-nav" aria-label="Lists">
           {LIST_KEYS.map((k) => (

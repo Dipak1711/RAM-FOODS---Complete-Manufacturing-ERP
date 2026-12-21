@@ -69,7 +69,7 @@ export function MasterManager({ master, extraColumns, canAdd = true, page }: { m
   );
   return (
     <div>
-      {page && <PageHeader eyebrow="Settings" title={def.title} actions={addBtn} />}
+      {page && <PageHeader title={def.title} actions={addBtn} />}
       {table}
       {editing !== undefined && <MasterForm def={def} record={editing || undefined} onClose={() => setEditing(undefined)} />}
     </div>

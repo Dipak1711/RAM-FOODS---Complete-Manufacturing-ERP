@@ -1,7 +1,7 @@
 import type { DB, Payment, SalesInvoice, Purchase, JobWorkReceived } from './types';
 import { companyHeader, esc, wrapDoc } from './export';
 import { amountInWords } from './calc';
-import { fmtDate, inr, nf } from './format';
+import { fmtDate, inr, nf, todayStr } from './format';
 import { nm } from './lookup';
 import { getSettings } from './store';
 import { buildLedger, jwReceivedTotals, refLabels } from './ledger';
@@ -98,4 +98,34 @@ export function paymentDocHtml(db: DB, p: Payment) {
   <div class="words">Amount in words: ${amountInWords(p.amount)}</div>${p.remarks ? `<p class="muted">Remarks: ${esc(p.remarks)}</p>` : ''}
   <div class="sign"><div>${isReceipt ? 'Payer' : 'Receiver'} Signature</div><div>For ${esc(getSettings().company.name)}</div></div>${foot()}`;
   return wrapDoc(`${title} ${p.no}`, body);
+}
+
+export interface StatementLine { date: string; no: string; desc: string; qty: number; value: number; credit: number; debit: number; balance: number }
+/** One broker's account statement: details, summary tiles, ledger with running balance, signatures. */
+export function brokerStatementHtml(o: { name: string; mobile?: string; address?: string; terms: string; lines: StatementLine[]; qty: number; value: number; earned: number; paid: number; pending: number }) {
+  const money = (v: number) => (v ? inr(v) : '—');
+  const tile = (label: string, val: string, cls = '') => `<div class="tile ${cls}"><span>${label}</span><b>${val}</b></div>`;
+  const period = o.lines.length ? `${fmtDate(o.lines[0].date)} to ${fmtDate(o.lines[o.lines.length - 1].date)}` : 'No transactions yet';
+  const rows = o.lines.map((l) => `<tr><td class="nw">${esc(fmtDate(l.date))}</td><td class="nw">${esc(l.no)}</td><td>${esc(l.desc)}</td><td class="num">${l.qty ? nf(l.qty, 0) : '—'}</td><td class="num">${money(l.value)}</td><td class="num">${money(l.credit)}</td><td class="num">${money(l.debit)}</td><td class="num"><b>${inr(l.balance)}</b></td></tr>`).join('')
+    || '<tr><td colspan="8" class="none">No transactions recorded for this broker yet.</td></tr>';
+  const css = `<style>
+  .info{display:flex;justify-content:space-between;gap:16px;border:1px solid #cfdcd2;border-radius:8px;padding:12px 14px;margin-bottom:12px;line-height:1.6}
+  .info .who{font-size:17px;font-weight:800;color:#14532d}.info .r{text-align:right}
+  .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+  .tile{border:1px solid #cfdcd2;border-radius:8px;padding:9px 12px;background:#f5f9f5}.tile span{display:block;font-size:11px;color:#5b6b61;text-transform:uppercase;letter-spacing:.5px}.tile b{font-size:16px;color:#14532d}
+  .tile.due{border-color:#f97316;background:#fff6ee}.tile.due b{color:#c2410c}
+  table.ledger{font-size:11.5px;border:1px solid #cfdcd2}table.ledger th,table.ledger td{border:1px solid #cfdcd2;padding:7px 8px}table.ledger th{font-size:11px}
+  tr.sum td{background:#e8f2ea!important;border-top:2px solid #14532d}
+  td.nw{white-space:nowrap}td.none{text-align:center;color:#5b6b61;padding:26px!important}
+  </style>`;
+  const body = `${css}${companyHeader('Broker Account Statement', `<div class="muted right">Date: ${fmtDate(todayStr())}</div>`)}
+  <div class="info"><div><div class="muted">Broker</div><div class="who">${esc(o.name)}</div>${o.mobile ? `Mobile: ${esc(o.mobile)}<br>` : ''}${o.address ? esc(o.address) : ''}</div>
+  <div class="r"><span class="muted">Commission terms:</span> <b>${esc(o.terms)}</b><br><span class="muted">Period:</span> <b>${esc(period)}</b></div></div>
+  <div class="tiles">${tile('Total Quantity', `${nf(o.qty, 0)} KG`)}${tile('Commission Earned', inr(o.earned))}${tile('Commission Paid', inr(o.paid))}${tile('Balance Due', inr(o.pending), 'due')}</div>
+  <table class="ledger"><thead><tr><th>Date</th><th>No.</th><th>Particulars</th><th class="num">Qty KG</th><th class="num">Deal Value</th><th class="num">Commission</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead>
+  <tbody>${rows}<tr class="sum"><td colspan="3"><b>Total</b></td><td class="num"><b>${nf(o.qty, 0)}</b></td><td class="num"><b>${inr(o.value)}</b></td><td class="num"><b>${inr(o.earned)}</b></td><td class="num"><b>${inr(o.paid)}</b></td><td class="num"><b>${inr(o.pending)}</b></td></tr></tbody></table>
+  <div class="words">Balance due in words: ${amountInWords(o.pending)}</div>
+  <div class="sign"><div>Broker Signature</div><div>For ${esc(getSettings().company.name)}</div></div>
+  <div class="foot">Generated on ${new Date().toLocaleString('en-IN')} · ${esc(getSettings().company.name)}</div>`;
+  return wrapDoc(`Broker Account Statement - ${o.name}`, body);
 }

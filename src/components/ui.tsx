@@ -93,10 +93,10 @@ const badgeTone = (s: string): string => {
 };
 export const Badge = ({ children, tone }: { children: string; tone?: 'green' | 'orange' | 'red' | 'gray' | 'blue' }) => <span className={`badge badge-${tone || badgeTone(children)}`}>{children}</span>;
 
-export function PageHeader({ title, subtitle, actions, eyebrow }: { title: string; subtitle?: string; actions?: ReactNode; eyebrow?: string }) {
+export function PageHeader({ title, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (
     <div className="page-head">
-      <div>{eyebrow && <div className="eyebrow">{eyebrow}</div>}<h1>{title}</h1></div>
+      <h1>{title}</h1>
       {actions && <div className="page-actions">{actions}</div>}
     </div>
   );

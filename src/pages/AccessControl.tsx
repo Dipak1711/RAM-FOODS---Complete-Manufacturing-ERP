@@ -29,7 +29,7 @@ export function AccessControl() {
   const custom = !!access[role];
   return (
     <>
-      <PageHeader eyebrow="Settings" title="Access Control" />
+      <PageHeader title="Access Control" />
       <div className="card"><div className="card-body">
         <div className="ac-note"><Icon name="alert" size={18} /><span><b>Administrator</b> always has full access and cannot be changed, so nobody can lock the administrator out.</span></div>
         <div className="ac-roles" role="tablist">{ROLE_LIST.map((r) => <button key={r} role="tab" aria-selected={r === role} className={r === role ? 'on' : ''} onClick={() => setRole(r)}>{ROLES[r].label}</button>)}</div>

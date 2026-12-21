@@ -41,10 +41,10 @@ export function DataTable<T extends { id: string }>({ rows, columns, search = tr
         <div className="grow" />
         {toolbar}
         {exportName && filtered.length > 0 && (
-          <>
+          <div className="tbl-export">
             <button className="btn btn-ghost btn-sm" onClick={() => exportExcel(exportName, title || exportName, expCols.map((c) => ({ header: c.header, num: c.align === 'right' })), expRows(), exportTotals?.(filtered))}><Icon name="download" size={15} />Excel</button>
             <button className="btn btn-ghost btn-sm" onClick={() => printHtml(reportHtml(title || exportName, `${filtered.length} records`, expCols.map((c) => ({ header: c.header, num: c.align === 'right' })), expRows(), exportTotals?.(filtered)))}><Icon name="print" size={15} />PDF</button>
-          </>
+          </div>
         )}
       </div>
       {rows.length === 0 ? <EmptyState title={emptyTitle} text={emptyText} action={emptyAction} /> : filtered.length === 0 ? <EmptyState title="No matching records" text="Try a different search or filter." /> : (

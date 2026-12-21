@@ -10,7 +10,7 @@ export function downloadFile(name: string, content: BlobPart, mime: string) {
 }
 
 export const BASE_PRINT_CSS = `
-*{box-sizing:border-box}body{font-family:'Segoe UI',Arial,sans-serif;color:#1a2e22;margin:0;padding:24px;font-size:13px}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-family:'Segoe UI',Arial,sans-serif;color:#1a2e22;margin:0;padding:24px;font-size:13px}
 h1,h2,h3{margin:0}.muted{color:#5b6b61}.right{text-align:right}.center{text-align:center}
 table{width:100%;border-collapse:collapse}th{background:#14532d;color:#fff;text-align:left;padding:8px 10px;font-size:12px}
 td{padding:7px 10px;border-bottom:1px solid #e3e8e4;vertical-align:top}tr:nth-child(even) td{background:#f8faf8}

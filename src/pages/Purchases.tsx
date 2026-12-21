@@ -210,17 +210,16 @@ export default function Purchases({ mode }: { mode: 'own' | 'outside' | 'all' })
   const [costing, setCosting] = useState(false);
   const [pay, setPay] = useState<string | null>(null);
   const [range, setRange] = useState({ from: '', to: '' });
-  const [kindF, setKindF] = useState('');
+  const [tab, setTab] = useState<'own' | 'outside'>('own'); // Purchase Invoices: one tab per bill type
   const [sup, setSup] = useState(''); const [st, setSt] = useState('');
   useOpenNew(() => setForm({ kind: mode === 'own' ? 'own' : 'outside' }));
   const ledger = useMemo(() => new Map(buildLedger(db).filter((d) => d.refType === 'purchase').map((d) => [d.refId, d])), [db]);
-  const rows = db.purchases.filter((p) => (mode === 'all' ? (!kindF || p.kind === kindF) : p.kind === mode) && inRange(p.date, range) && (!sup || p.supplierId === sup) && (!st || ledger.get(p.id)?.status === st)).sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no));
+  const rows = db.purchases.filter((p) => p.kind === (mode === 'all' ? tab : mode) && inRange(p.date, range) && (!sup || p.supplierId === sup) && (!st || ledger.get(p.id)?.status === st)).sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no));
   const L = (p: Purchase): LedgerDoc => ledger.get(p.id)!;
   const totQty = rows.reduce((s, p) => s + p.qtyKg, 0), totAmt = rows.reduce((s, p) => s + p.total, 0), due = rows.reduce((s, p) => s + Math.max(0, L(p)?.outstanding || 0), 0);
   const cols: Column<Purchase>[] = [
     { header: 'Purchase No.', text: (p) => p.no, render: (p) => <><b>{p.no}</b></> },
     { header: 'Date', text: (p) => p.date, render: (p) => fmtDate(p.date) },
-    ...(mode === 'all' ? [{ header: 'Bill Type', text: (p: Purchase) => (p.kind === 'outside' ? 'Finished Goods' : 'Onion Purchase') } as Column<Purchase>] : []),
     { header: 'Supplier', text: (p) => nm(db.suppliers, p.supplierId), render: (p) => <>{nm(db.suppliers, p.supplierId)}{p.brokerId && <span className="cell-sub">via {nm(db.brokers, p.brokerId)}</span>}</> },
     { header: 'Product', text: (p) => nm(db.products, p.productId) },
     { header: 'Bags', align: 'right', text: (p) => p.bags || '', render: (p) => (p.bags ? nf(p.bags, 0) : '—') },
@@ -234,19 +233,27 @@ export default function Purchases({ mode }: { mode: 'own' | 'outside' | 'all' })
     { header: '', noExport: true, noSort: true, render: (p) => <RowActions extra={<button className="icon-btn" title="Print Cheque" onClick={() => setChq(p)}><Icon name="cheque" size={16} /></button>} onView={() => setView(p)} onPrint={() => setPrint(p)} onEdit={() => setForm({ kind: p.kind, rec: p })} onDelete={() => confirmDelete(p.no, () => deletePurchase(p.id), 'The stock added by this purchase will be removed.')} /> },
   ];
   const title = mode === 'own' ? 'Onion Purchase' : mode === 'outside' ? 'Finished Goods Purchase' : 'Purchase Invoices';
+  // Purchase Invoices exports a separate report per tab, each with its own heading and totals
+  const reportName = mode === 'all' ? `${tab === 'own' ? 'Onion' : 'Finished Goods'} Purchase Invoices` : title;
+  const exportTotals = (list: Purchase[]) => {
+    const add = (f: (p: Purchase) => number) => Math.round(list.reduce((s, p) => s + f(p), 0) * 1000) / 1000;
+    const by: Record<string, number> = { Bags: add((p) => p.bags || 0), Quantity: add((p) => p.qtyKg), Total: add((p) => p.total), Paid: add((p) => L(p)?.paid || 0), Balance: add((p) => Math.max(0, L(p)?.outstanding || 0)) };
+    return cols.filter((c) => !c.noExport && c.text).map((c, i) => (i === 0 ? 'Total' : by[c.header] ?? ''));
+  };
   return (
     <>
-      <PageHeader title={title} subtitle={mode === 'outside' ? 'Ready-made / finished goods bought from outside suppliers, with or without a broker. Raw onion from outside suppliers goes under Onion Purchase.' : mode === 'all' ? 'All purchase bills. Use the Bill Type filter to show onion or finished goods bills. Open or print any invoice.' : 'Onions bought for processing. Stock is added to your godown automatically.'}
+      <PageHeader title={title} subtitle={mode === 'outside' ? 'Ready-made / finished goods bought from outside suppliers, with or without a broker. Raw onion from outside suppliers goes under Onion Purchase.' : mode === 'all' ? 'All purchase bills. Use the tabs to switch between onion and finished goods bills. Open or print any invoice.' : 'Onions bought for processing. Stock is added to your godown automatically.'}
         actions={<>
           {mode !== 'outside' && <button className={`btn ${mode === 'all' ? 'btn-outline' : 'btn-primary'}`} onClick={() => setForm({ kind: 'own' })}><Icon name="plus" size={16} />New Purchase</button>}
           {mode !== 'own' && <button className="btn btn-primary" onClick={() => setForm({ kind: 'outside' })}><Icon name="plus" size={16} />New Finished Goods Purchase</button>}
         </>} />
+      {mode === 'all' && <div className="page-tabs" role="tablist">{([['own', 'Onion Purchase'], ['outside', 'Finished Goods Purchase']] as const).map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}<span>{db.purchases.filter((p) => p.kind === k).length}</span></button>)}</div>}
       <SummaryRow items={[{ label: 'Purchases', value: rows.length }, { label: 'Total Quantity', value: `${nf(totQty, 0)} KG`, tone: 'blue' }, { label: 'Total Amount', value: inr(totAmt, 0) }, { label: 'Balance Due', value: inr(due, 0), tone: 'orange' }]} />
-      <DataTable rows={rows} columns={cols} exportName={title} title={title} onRowClick={setView}
+      <DataTable key={tab} rows={rows} columns={cols} exportName={reportName} title={reportName} exportTotals={exportTotals} onRowClick={setView}
         toolbar={mode === 'own' ? <button className="btn btn-outline btn-sm" onClick={() => setCosting(true)}><Icon name="file" size={15} />Costing Report</button> : undefined}
-        filters={<>{mode === 'all' && <FilterSelect label="Bill Type" value={kindF} onChange={setKindF} options={[{ value: 'own', label: 'Onion Purchase' }, { value: 'outside', label: 'Finished Goods Purchase' }]} />}<DateRange value={range} onChange={setRange} /><FilterSelect label="Supplier" value={sup} onChange={setSup} options={db.suppliers.map((s) => ({ value: s.id, label: s.name }))} /><FilterSelect label="Status" value={st} onChange={setSt} options={['Unpaid', 'Partial', 'Paid'].map((v) => ({ value: v, label: v }))} /></>}
+        filters={<><DateRange value={range} onChange={setRange} /><FilterSelect label="Supplier" value={sup} onChange={setSup} options={db.suppliers.map((s) => ({ value: s.id, label: s.name }))} /><FilterSelect label="Status" value={st} onChange={setSt} options={['Unpaid', 'Partial', 'Paid'].map((v) => ({ value: v, label: v }))} /></>}
         emptyTitle="No purchases yet" emptyText={mode === 'all' ? 'Purchase bills will appear here once recorded.' : 'Record your first purchase. Stock will be added to the godown you choose.'}
-        emptyAction={<button className="btn btn-primary" onClick={() => setForm({ kind: mode === 'own' ? 'own' : 'outside' })}><Icon name="plus" size={16} />New Purchase</button>} />
+        emptyAction={<button className="btn btn-primary" onClick={() => setForm({ kind: mode === 'all' ? tab : mode })}><Icon name="plus" size={16} />New Purchase</button>} />
       {form && <PurchaseForm kind={form.kind} record={form.rec} onClose={() => setForm(null)} />}
       {view && <PurchaseView p={db.purchases.find((x) => x.id === view.id) || view} onClose={() => setView(null)} onPrint={() => setPrint(view)} onCheque={() => setChq(view)} onPay={(k) => setPay(k)} />}
       {chq && <ChequePrint p={chq} onClose={() => setChq(null)} />}
